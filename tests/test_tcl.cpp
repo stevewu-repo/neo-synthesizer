@@ -1,0 +1,146 @@
+// Copyright 2026 Steve Wu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "test_framework.hpp"
+
+#include "neo/tcl/tcl_shell.hpp"
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+using namespace neo;
+
+#ifdef NEO_HAS_SLANG
+NEO_TEST(tcl_shell_runs_dc_script_with_sdc_redirection_and_formal_cec) {
+    namespace fs = std::filesystem;
+    const fs::path tmp_dir = fs::path("/tmp/neo_tcl_dc_test");
+    fs::create_directories(tmp_dir);
+
+    const fs::path sdc_file    = tmp_dir / "alu.sdc";
+    const fs::path check_rpt   = tmp_dir / "check.rpt";
+    const fs::path area_rpt    = tmp_dir / "area.rpt";
+    const fs::path timing_rpt  = tmp_dir / "timing.rpt";
+    const fs::path qor_rpt     = tmp_dir / "qor.rpt";
+    const fs::path units_rpt   = tmp_dir / "units.rpt";
+    const fs::path out_verilog = tmp_dir / "mapped.v";
+    const fs::path out_svf     = tmp_dir / "mapped.svf";
+
+    // Write a real Synopsys-style SDC file using collections & remove_from_collection!
+    {
+        std::ofstream ofs(sdc_file);
+        ofs << "create_clock -name clk -period 1.50 [get_ports clk]\n"
+            << "set data_in [remove_from_collection [all_inputs] [get_ports {clk rst_n}]]\n"
+            << "set_input_delay -clock clk -max 0.12 $data_in\n"
+            << "set_input_delay -clock clk -min 0.02 $data_in\n"
+            << "set_output_delay -clock clk -max 0.15 [all_outputs]\n"
+            << "set_input_transition 0.04 $data_in\n"
+            << "set_load 0.01 [all_outputs]\n"
+            << "set_clock_uncertainty -setup 0.05 [get_clocks clk]\n"
+            << "set_clock_uncertainty -hold 0.01 [get_clocks clk]\n"
+            << "set_false_path -from [get_ports rst_n]\n";
+    }
+
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/hier_alu_acc.sv";
+
+    std::ostringstream script;
+    script << "set_app_var target_library [list {" << lib_path << "}]\n"
+           << "set_app_var link_library [concat * $target_library]\n"
+           << "set_host_options -max_cores 4\n"
+           << "set_svf {" << out_svf.string() << "}\n"
+           << "analyze -format sverilog {" << rtl_path << "}\n"
+           << "elaborate alu_acc\n"
+           << "link\n"
+           << "source {" << sdc_file.string() << "}\n"
+           << "check_design > {" << check_rpt.string() << "}\n"
+           << "compile_ultra\n"
+           << "change_names -rules verilog -hierarchy\n"
+           << "verify_equiv\n"
+           << "report_area > {" << area_rpt.string() << "}\n"
+           << "report_timing -significant_digits 5 -max_paths 3 -input_pins -nets > {" << timing_rpt.string() << "}\n"
+           << "report_qor > {" << qor_rpt.string() << "}\n"
+           << "report_units > {" << units_rpt.string() << "}\n"
+           << "write -format verilog -hierarchy -output {" << out_verilog.string() << "}\n"
+           << "exit\n";
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    auto res = sh.eval(script.str());
+    NEO_EXPECT(res.ok);
+    NEO_EXPECT(res.exit_requested);
+
+    // Check SDC constraints were parsed accurately.
+    NEO_EXPECT_EQ(sh.constraints().clocks.size(), 1u);
+    NEO_EXPECT(std::abs(sh.constraints().clocks[0].period_ns - 1.50) < 1e-6);
+    NEO_EXPECT(std::abs(sh.constraints().clocks[0].uncertainty_setup_ns - 0.05) < 1e-6);
+    NEO_EXPECT(sh.constraints().is_clock_port("clk"));
+    NEO_EXPECT(std::abs(sh.constraints().input_delay_max("din", 0.0) - 0.12) < 1e-6);
+    NEO_EXPECT(std::abs(sh.constraints().output_delay_max("acc", 0.0) - 0.15) < 1e-6);
+    NEO_EXPECT(std::abs(sh.constraints().output_load("acc", 0.0) - 0.01) < 1e-6);
+    NEO_EXPECT(sh.constraints().is_false_path("rst_n", "acc_reg_0_"));
+
+    // Verify STA report reflects clock period & uncertainty.
+    NEO_EXPECT(sh.last_sta_report().has_value());
+    NEO_EXPECT(std::abs(sh.last_sta_report()->clock_period_ns - 1.50) < 1e-6);
+    NEO_EXPECT(std::abs(sh.last_sta_report()->clock_uncertainty_ns - 0.05) < 1e-6);
+    NEO_EXPECT_EQ(sh.last_sta_report()->seq_cells, 8u);
+
+    // Verify all redirected reports and output netlist/SVF were written non-empty.
+    for (const auto& f : {check_rpt, area_rpt, timing_rpt, qor_rpt, units_rpt, out_verilog, out_svf}) {
+        NEO_EXPECT(fs::exists(f));
+        NEO_EXPECT(fs::file_size(f) > 20u);
+    }
+
+    // Check timing report contains expected SDC sections.
+    std::ifstream tfs(timing_rpt);
+    std::ostringstream tbuf;
+    tbuf << tfs.rdbuf();
+    NEO_EXPECT(tbuf.str().find("clock uncertainty") != std::string::npos);
+    NEO_EXPECT(tbuf.str().find("data required time") != std::string::npos);
+    NEO_EXPECT(out.str().find("PROVEN EQUIVALENT (UNSAT)") != std::string::npos);
+
+    fs::remove_all(tmp_dir);
+}
+
+NEO_TEST(sdc_uncertainty_and_multicycle_directly_affect_sta_slack) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/counter.sv";
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+
+    std::ostringstream init;
+    init << "read_liberty {" << lib_path << "}\n"
+         << "analyze -format sverilog {" << rtl_path << "}\n"
+         << "elaborate counter\n"
+         << "create_clock -name clk -period 1.00 [get_ports clk]\n"
+         << "compile\n";
+    NEO_EXPECT(sh.eval(init.str()).ok);
+    NEO_EXPECT(sh.last_sta_report().has_value());
+    const double base_slack = sh.last_sta_report()->min_slack_ns;
+
+    // Adding 0.20 ns setup clock uncertainty must tighten slack by exactly 0.20 ns!
+    NEO_EXPECT(sh.eval("set_clock_uncertainty -setup 0.20 [get_clocks clk]\nreport_timing\n").ok);
+    const double unc_slack = sh.last_sta_report()->min_slack_ns;
+    NEO_EXPECT(std::abs((base_slack - unc_slack) - 0.20) < 1e-5);
+
+    // Setting multicycle path = 2 must relax required time by +1.00 ns!
+    NEO_EXPECT(sh.eval("set_multicycle_path 2 -setup\nreport_timing\n").ok);
+    const double mc_slack = sh.last_sta_report()->min_slack_ns;
+    NEO_EXPECT(std::abs((mc_slack - unc_slack) - 1.00) < 1e-5);
+}
+#endif

@@ -1,0 +1,39 @@
+# Benchmarks & Open-Source PDKs
+
+This repository bundles open-source standard-cell PDKs (`pdk/`) and large open-source RTL testcases (`benchmarks/`) so you can reproduce Neo Synthesizer results directly from the repository root with `./build/neo`.
+
+> **Note:** Only open-source PDKs and open-source RTL are included. No proprietary foundry libraries are stored in this repository.
+
+## Included Open-Source PDKs (`pdk/`)
+
+| PDK | Node | Contents |
+|---|---|---|
+| `pdk/nangate45/` | FreePDK45 (45nm) | `NangateOpenCellLibrary_typical.lib`, tech/macro `.lef`, OpenROAD FakeRAM45 `.lib`/`.lef`, 20 NVDLA `fakeram45_*_1r1w` SRAM macros (`.lib`/`.lef`/`.v`), RC scripts |
+
+## Included Benchmarks (`benchmarks/`)
+
+All runner scripts use portable relative paths and are executed from the **repository root**:
+
+### 1. NVIDIA NVDLA `nv_small` (~100K+ cells, 20 SRAM macros)
+```bash
+./build/neo -f benchmarks/nvdla_nv_small/run_nv_small_333.tcl   # 333 MHz (3.00 ns) on Nangate45
+./build/neo -f benchmarks/nvdla_nv_small/run_nv_small_450.tcl   # 450 MHz (2.22 ns) on Nangate45
+./build/neo -f benchmarks/nvdla_nv_small/run_nv_small_600.tcl   # 600 MHz (1.67 ns) stretch target
+```
+
+### 2. CORE-V Wally RV64GC SoC Core (with FakeRAM45 caches & 256 KB on-chip SRAM)
+```bash
+./build/neo -f benchmarks/wally_rv64gc/run_wally_ng45.tcl       # 200 MHz (5.00 ns) on Nangate45
+```
+
+### 3. XiangShan 64-bit Pipelined `ArrayMultiplier`
+```bash
+./build/neo -f benchmarks/array_multiplier/run_array_mult_ng45.tcl  # 500 MHz (2.00 ns) on Nangate45
+```
+
+### 4. Suite40 (40 SystemVerilog Datapath, Crypto, DSP, Memory & Control Designs)
+Contains `suite_a` (20 designs: ALU, MAC, dot4, FIR, CORDIC, CRC32, AES, SHA-256, crossbar, FIFO, CAM, CLZ/CTZ, FP16 MAC, Radix-4 divider, bitonic sort, 4-way cache tag, AXI FSM, BF16 dot4, ECC, address wrap) and `suite_b` (20 designs: FFT butterfly, integer sqrt, ChaCha20, Keccak-f[400], GF(256), CLMUL, Viterbi ACS, IIR biquad, LZ77, Huffman, WRR arbiter, IPv4 LPM TCAM, 2R1W regfile, OoO scoreboard, RGB-to-YUV, Sobel 3x3, UART/SPI+CRC, FP32 add/sub, BLAKE2s, NoC router):
+```bash
+python3 benchmarks/suite40/run_suite40_ng45.py                  # Run all 40 designs on Nangate45
+python3 benchmarks/suite40/run_suite40_ng45.py --filter mac32   # Run a single matching design
+```

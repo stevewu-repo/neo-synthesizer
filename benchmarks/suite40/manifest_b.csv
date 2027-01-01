@@ -1,0 +1,20 @@
+01,fft_radix2_bfly,1.00,Complex 16-bit Radix-2 FFT butterfly with rounding and saturation
+02,sqrt32_pipe,1.05,32-bit 4-bit-per-cycle restoring integer square root stage
+03,chacha20_qround,0.80,ChaCha20 single-cycle ARX quarter-round (4 cascaded 32-bit add/xor/rot)
+04,keccak_theta_chi,0.45,"SHA-3 Keccak-f[400] full 5x5x16b round (theta, rho, pi, chi, iota)"
+05,gf256_inv_mul,0.60,4-lane GF(2^8) polynomial multiplier and multiplicative inverse
+06,clmul32_rv,0.55,RISC-V Zbc 32x32 carry-less polynomial multiplier (clmul/clmulh/clmulr)
+07,viterbi_acs4,0.65,4-state Radix-2 Viterbi Add-Compare-Select (ACS) + min metric normalization
+08,iir_biquad16,1.10,16-bit Direct-Form-I IIR biquad filter (5 signed MAC taps + Q14 sat)
+09,lz77_match4,0.65,LZ77 8-window 4-byte parallel match finder with longest-match tournament
+10,huffman_dec8,0.55,Canonical Huffman decoder (1..8 bit prefix compare + symbol index + bit-buffer)
+11,arbiter_wrr8,0.55,8-port Weighted Round-Robin arbiter with deficit credits and starvation aging
+12,lpm_trie_ipv4,0.60,16-rule IPv4 Longest-Prefix-Match TCAM + 5-bit prefix-length max tournament
+13,regfile_2r1w_16x32,0.55,16x32 2R1W register file with byte enables and write-through forwarding
+14,scoreboard_ooo8,0.60,8-entry OoO tag-wakeup & oldest-first age-matrix issue scheduler
+15,rgb_to_yuv_csc,0.85,BT.709 3x3 RGB-to-YCbCr color space converter with programmable coeffs & clamping
+16,sobel_3x3_edge,0.70,3x3 Sobel edge filter (Gx/Gy convolution + abs + L1 mag + orientation)
+17,uart_spi_crc_tx,0.45,"Serial framing TX FSM with 16-bit baud divider, shift reg, and live CRC-16"
+18,fp32_add_sub,1.20,"IEEE-754 FP32 add/sub core (swap, 27-bit sticky align, add, LZD, norm, RNE)"
+19,blake2s_gmix,0.85,BLAKE2s G-mixing function (4 cascaded 3-operand 32-bit adds + XOR-rotates)
+20,noc_router_vc4,0.55,"4-port NoC router with XY route compute, separable iSLIP allocator, and 32b switch"

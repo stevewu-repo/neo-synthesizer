@@ -1,0 +1,20 @@
+01,alu64_barrel,0.65,64-bit RISC-V ALU + barrel shifter + comparator
+02,mac32_pipe,1.10,32x32 signed MAC with 64-bit accumulator
+03,dot4_int16,1.05,4-lane 16x16 signed dot product (CMAC pattern)
+04,fir8_sym,0.95,8-tap 16-bit symmetric FIR filter
+05,cordic16_iter,0.85,16-bit 4-stage unrolled CORDIC rotation
+06,crc32_eth,0.45,64-bit parallel Ethernet CRC-32
+07,aes_sbox_mix,0.60,4-byte AES SubBytes + MixColumns round slice
+08,sha256_round,0.95,SHA-256 single-cycle compression round
+09,xbar_8x8,0.55,8x8 32-bit crossbar with round-robin arbiters
+10,fifo_sync_16x32,0.50,16x32 synchronous FIFO with almost-full/empty flags
+11,cam_16x24,0.50,16-entry 24-bit associative CAM + priority encoder
+12,clz_ctz_64,0.55,64-bit CLZ + CTZ + PopCount + bit-reverse
+13,fp16_mac,1.15,IEEE-754 FP16 multiply-add core
+14,div32_radix4,0.90,32-bit 2-step-per-cycle restoring divider step
+15,sort8_16bit,1.20,8-element 16-bit Batcher bitonic sorting network
+16,cache_tag_4way,0.60,4-way 16-set cache tag array + compare + PLRU
+17,fsm_axi_ctrl,0.50,AXI-like burst DMA control FSM + credit & address engine
+18,bfloat16_dot4,1.10,4-lane BFloat16 dot product (shared max-exp align + sum + norm)
+19,bch_ecc_64,0.50,64-bit SECDED ECC syndrome decoder & single-bit corrector
+20,addr_wrap_gen,0.75,Cascaded 4-op + 4-op address wrap generator (NVDLA CSC_dl pattern)

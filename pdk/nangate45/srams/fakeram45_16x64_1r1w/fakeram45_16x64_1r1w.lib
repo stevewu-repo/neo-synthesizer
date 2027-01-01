@@ -1,0 +1,270 @@
+library(fakeram45_16x64_1r1w) {
+    technology (cmos);
+    delay_model : table_lookup;
+    time_unit : "1ns";
+    voltage_unit : "1V";
+    current_unit : "1uA";
+    leakage_power_unit : "1uW";
+    nom_process : 1;
+    nom_temperature : 25.000;
+    nom_voltage : 1.1;
+    capacitive_load_unit (1,pf);
+    pulling_resistance_unit : "1kohm";
+    operating_conditions(tt_1.1_25.0) {
+        process : 1;
+        temperature : 25.000;
+        voltage : 1.1;
+        tree_type : balanced_tree;
+    }
+    default_operating_conditions : tt_1.1_25.0;
+    slew_lower_threshold_pct_fall : 20.000;
+    slew_upper_threshold_pct_fall : 80.000;
+    slew_lower_threshold_pct_rise : 20.000;
+    slew_upper_threshold_pct_rise : 80.000;
+    input_threshold_pct_fall : 50.000;
+    input_threshold_pct_rise : 50.000;
+    output_threshold_pct_fall : 50.000;
+    output_threshold_pct_rise : 50.000;
+
+    lu_table_template(fakeram45_16x64_1r1w_mem_out_delay_template) {
+        variable_1 : input_net_transition;
+        variable_2 : total_output_net_capacitance;
+        index_1 ("0.018, 0.450");
+        index_2 ("0.005, 0.500");
+    }
+    lu_table_template(fakeram45_16x64_1r1w_mem_out_slew_template) {
+        variable_1 : total_output_net_capacitance;
+        index_1 ("0.005, 0.500");
+    }
+    lu_table_template(fakeram45_16x64_1r1w_constraint_template) {
+        variable_1 : related_pin_transition;
+        variable_2 : constrained_pin_transition;
+        index_1 ("0.018, 0.450");
+        index_2 ("0.018, 0.450");
+    }
+    type (fakeram45_16x64_1r1w_DATA) {
+        base_type : array;
+        data_type : bit;
+        bit_width : 64;
+        bit_from : 63;
+        bit_to : 0;
+        downto : true;
+    }
+    type (fakeram45_16x64_1r1w_ADDRESS) {
+        base_type : array;
+        data_type : bit;
+        bit_width : 4;
+        bit_from : 3;
+        bit_to : 0;
+        downto : true;
+    }
+
+    cell(fakeram45_16x64_1r1w) {
+        area : 565.250;
+        interface_timing : true;
+        is_macro_cell : true;
+        memory() {
+            type : ram;
+            address_width : 4;
+            word_width : 64;
+        }
+        pin(clk) {
+            direction : input;
+            capacitance : 0.025;
+            clock : true;
+            min_period : 0.586;
+        }
+        pin(re) {
+            direction : input;
+            capacitance : 0.005;
+        timing() {
+            related_pin     : "clk";
+            timing_type     : setup_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        timing() {
+            related_pin     : "clk";
+            timing_type     : hold_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        }
+        pin(we) {
+            direction : input;
+            capacitance : 0.005;
+        timing() {
+            related_pin     : "clk";
+            timing_type     : setup_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        timing() {
+            related_pin     : "clk";
+            timing_type     : hold_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        }
+        bus(ra) {
+            bus_type : fakeram45_16x64_1r1w_ADDRESS;
+            direction : input;
+            capacitance : 0.005;
+        timing() {
+            related_pin     : "clk";
+            timing_type     : setup_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        timing() {
+            related_pin     : "clk";
+            timing_type     : hold_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        }
+        bus(wa) {
+            bus_type : fakeram45_16x64_1r1w_ADDRESS;
+            direction : input;
+            capacitance : 0.005;
+        timing() {
+            related_pin     : "clk";
+            timing_type     : setup_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        timing() {
+            related_pin     : "clk";
+            timing_type     : hold_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        }
+        bus(di) {
+            bus_type : fakeram45_16x64_1r1w_DATA;
+            direction : input;
+            capacitance : 0.005;
+        timing() {
+            related_pin     : "clk";
+            timing_type     : setup_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        timing() {
+            related_pin     : "clk";
+            timing_type     : hold_rising;
+            rise_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+            fall_constraint(fakeram45_16x64_1r1w_constraint_template) {
+                index_1 ("0.018, 0.450");
+                index_2 ("0.018, 0.450");
+                values ("0.050, 0.050", "0.050, 0.050");
+            }
+        }
+        }
+        bus(dout) {
+            bus_type : fakeram45_16x64_1r1w_DATA;
+            direction : output;
+            max_capacitance : 0.500;
+            timing() {
+                related_pin : "clk";
+                timing_type : rising_edge;
+                timing_sense : non_unate;
+                cell_rise(fakeram45_16x64_1r1w_mem_out_delay_template) {
+                    index_1 ("0.018, 0.450");
+                    index_2 ("0.005, 0.500");
+                    values ("0.510, 0.590", "0.550, 0.630");
+                }
+                cell_fall(fakeram45_16x64_1r1w_mem_out_delay_template) {
+                    index_1 ("0.018, 0.450");
+                    index_2 ("0.005, 0.500");
+                    values ("0.510, 0.590", "0.550, 0.630");
+                }
+                rise_transition(fakeram45_16x64_1r1w_mem_out_slew_template) {
+                    index_1 ("0.005, 0.500");
+                    values ("0.036, 0.144");
+                }
+                fall_transition(fakeram45_16x64_1r1w_mem_out_slew_template) {
+                    index_1 ("0.005, 0.500");
+                    values ("0.036, 0.144");
+                }
+            }
+        }
+        cell_leakage_power : 10.000;
+    }
+}

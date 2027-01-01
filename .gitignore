@@ -1,0 +1,12 @@
+build/
+abc.history
+.DS_Store
+*.o
+*.a
+*.log
+*.swp
+*~
+benchmarks/t28_suite20/
+benchmarks/t28_suite20_b/
+benchmarks/*/out/
+benchmarks/*/out_*/

@@ -1,0 +1,45 @@
+Neo Synthesizer
+Copyright 2026 Steve Wu
+
+This product includes software developed by Steve Wu for Neo Synthesizer
+and is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+========================================================================
+External Build & Runtime Dependencies (not vendored in this repository)
+========================================================================
+
+- slang (SystemVerilog frontend, fetched via CMake FetchContent)
+  https://github.com/MikePopoloski/slang
+  License: MIT License
+
+- Berkeley ABC (external AIG optimization & technology-mapping binary)
+  https://github.com/berkeley-abc/abc
+  License: MIT-style License (Copyright Regents of the University of California)
+
+- Tcl (embedded Tcl interpreter linked via system library)
+  https://www.tcl-lang.org/
+  License: Tcl/Tk BSD-style License
+
+========================================================================
+Bundled Third-Party Open-Source PDKs & Benchmarks
+========================================================================
+
+The third-party files under `pdk/` and `benchmarks/` retain their
+respective upstream open-source licenses and are NOT covered by the
+root Apache-2.0 license unless noted below:
+
+- pdk/nangate45/
+  Nangate 45nm Open Cell Library (see pdk/nangate45/LICENSE) and
+  OpenROAD / BSG FakeRAM45 SRAM macros (BSD-3-Clause).
+
+- benchmarks/nvdla_nv_small/
+  NVIDIA Deep Learning Accelerator (NVDLA) RTL
+  License: NVIDIA Open NVDLA License v1.0.
+
+- benchmarks/wally_rv64gc/
+  CORE-V Wally RISC-V SoC (Harvey Mudd College & Oklahoma State University)
+  License: Apache-2.0 WITH SHL-2.1.
+
+- benchmarks/array_multiplier/
+  XiangShan 64-bit ArrayMultiplier RTL
+  License: MulanPSL-2.0.

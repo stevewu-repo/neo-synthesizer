@@ -1,0 +1,2 @@
+Tech node (nm), Capacity (bytes), Associativity, Output width (bits), Access time (ns), Random cycle time (ns), Dynamic search energy (nJ), Dynamic read energy (nJ), Dynamic write energy (nJ), Standby leakage per bank(mW), Area (mm2), FO4 delay (ps), Width (um), Height (um), 
+45, 512, 1, 16, 0.220661, 0.200219, N/A, 0.00224843, 0.00156645, 0.196783, 0.00598974, 9.06329, 50.6441, 118.271, 
