@@ -142,7 +142,7 @@
       <option value="2" selected>Depth: 2</option>
       <option value="3">Depth: 3</option>
     </select>
-    <button id="btnFit">Fit View</button>
+    <button id="btnFit" title="Fit entire view to screen (shortcut: F)">Fit View (F)</button>
     <span class="fps-tag" id="gpuTag">WebGL2</span>
   </header>
 
@@ -584,6 +584,7 @@
     dragging: false,
     dragMoved: false,
     lastMouse: { x: 0, y: 0 },
+    boxZoom: { active: false, x0: 0, y0: 0, x1: 0, y1: 0 },
     hoverNode: null,
     fpsFrames: 0,
     fpsLast: performance.now(),
@@ -787,6 +788,30 @@
         hud.restore();
       }
     }
+
+    // Right-click drag rubber-band zoom box overlay
+    if (state.boxZoom.active) {
+      const rx = Math.min(state.boxZoom.x0, state.boxZoom.x1);
+      const ry = Math.min(state.boxZoom.y0, state.boxZoom.y1);
+      const rw = Math.abs(state.boxZoom.x1 - state.boxZoom.x0);
+      const rh = Math.abs(state.boxZoom.y1 - state.boxZoom.y0);
+      hud.save();
+      hud.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      hud.fillRect(rx, ry, rw, rh);
+      hud.strokeStyle = '#38bdf8';
+      hud.lineWidth = 1.5;
+      hud.setLineDash([6, 4]);
+      hud.strokeRect(rx + 0.5, ry + 0.5, rw, rh);
+      hud.setLineDash([]);
+      if (rw > 64 && rh > 22) {
+        hud.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        hud.fillStyle = 'rgba(11, 17, 30, 0.85)';
+        hud.fillRect(rx + 4, ry + 4, 78, 15);
+        hud.fillStyle = '#38bdf8';
+        hud.fillText('Zoom Region', rx + 8, ry + 15);
+      }
+      hud.restore();
+    }
   }
 
   function render() {
@@ -922,7 +947,7 @@
     const res = await fetch(`/api/cone?path=${idx}&depth=${state.depth}`);
     state.cone = await res.json();
     normalizeConeSymbols(state.cone);
-    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (double-click any gate to pivot)`;
+    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (RMB drag: zoom box · F: fit · dbl-click: pivot)`;
     uploadSchematicToGPU();
     updateLegend();
     fitView();
@@ -961,28 +986,93 @@
     state.instCount = state.overviewCount;
     state.lineVertCount = 0;
     document.getElementById('viewBanner').textContent =
-      `Full-Chip GPU Map · ${state.overviewCount.toLocaleString()} cells across ${state.overviewMeta.groups.length} hierarchy blocks (wheel to zoom, click any cell to open cone)`;
+      `Full-Chip GPU Map · ${state.overviewCount.toLocaleString()} cells across ${state.overviewMeta.groups.length} hierarchy blocks (RMB drag: zoom box · F: fit · click cell: inspect)`;
     updateLegend();
     fitView();
   }
 
+  function canvasCoords(e) {
+    const rect = glCanvas.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(glCanvas.clientWidth,  e.clientX - rect.left)),
+      y: Math.max(0, Math.min(glCanvas.clientHeight, e.clientY - rect.top)),
+    };
+  }
+
+  // Prevent browser context menu on right-click so RMB drag draws a zoom region
+  glCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
   glCanvas.addEventListener('mousedown', (e) => {
-    state.dragging = true;
-    state.dragMoved = false;
-    state.lastMouse = { x: e.offsetX, y: e.offsetY };
-  });
-  window.addEventListener('mouseup', () => { state.dragging = false; });
-  glCanvas.addEventListener('mousemove', (e) => {
-    if (state.dragging) {
-      const dx = e.offsetX - state.lastMouse.x;
-      const dy = e.offsetY - state.lastMouse.y;
-      if (Math.abs(dx) + Math.abs(dy) > 2) state.dragMoved = true;
-      state.cam.panX -= dx / state.cam.scaleX;
-      state.cam.panY -= dy / state.cam.scaleY;
-      state.lastMouse = { x: e.offsetX, y: e.offsetY };
+    const pt = canvasCoords(e);
+    if (e.button === 2) {
+      e.preventDefault();
+      state.dragging = false;
+      state.boxZoom = { active: true, x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y };
+      glCanvas.style.cursor = 'crosshair';
+      document.getElementById('tooltip').style.display = 'none';
       render();
       return;
     }
+    if (e.button === 0) {
+      state.dragging = true;
+      state.dragMoved = false;
+      state.lastMouse = pt;
+    }
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (state.boxZoom.active) {
+      const pt = canvasCoords(e);
+      state.boxZoom.x1 = pt.x;
+      state.boxZoom.y1 = pt.y;
+      render();
+      return;
+    }
+    if (state.dragging) {
+      const pt = canvasCoords(e);
+      const dx = pt.x - state.lastMouse.x;
+      const dy = pt.y - state.lastMouse.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) state.dragMoved = true;
+      state.cam.panX -= dx / state.cam.scaleX;
+      state.cam.panY -= dy / state.cam.scaleY;
+      state.lastMouse = pt;
+      render();
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (state.boxZoom.active) {
+      const pt = canvasCoords(e);
+      state.boxZoom.x1 = pt.x;
+      state.boxZoom.y1 = pt.y;
+      const minX = Math.min(state.boxZoom.x0, state.boxZoom.x1);
+      const maxX = Math.max(state.boxZoom.x0, state.boxZoom.x1);
+      const minY = Math.min(state.boxZoom.y0, state.boxZoom.y1);
+      const maxY = Math.max(state.boxZoom.y0, state.boxZoom.y1);
+      const bw = maxX - minX, bh = maxY - minY;
+      state.boxZoom.active = false;
+      glCanvas.style.cursor = '';
+      if (bw > 6 && bh > 6) {
+        const w0 = screenToWorld(minX, minY);
+        const w1 = screenToWorld(maxX, maxY);
+        const worldW = Math.max(1e-6, Math.abs(w1.x - w0.x));
+        const worldH = Math.max(1e-6, Math.abs(w1.y - w0.y));
+        const vw = glCanvas.clientWidth, vh = glCanvas.clientHeight;
+        // Fit selected region with a slight 4% margin so border gates stay fully visible
+        const s = Math.max(0.05, Math.min(50000, Math.min(vw / worldW, vh / worldH) * 0.96));
+        state.cam.panX = (w0.x + w1.x) * 0.5;
+        state.cam.panY = (w0.y + w1.y) * 0.5;
+        state.cam.scaleX = s;
+        state.cam.scaleY = s;
+      }
+      render();
+      return;
+    }
+    state.dragging = false;
+  });
+
+  glCanvas.addEventListener('mousemove', (e) => {
+    if (state.dragging || state.boxZoom.active) return;
     const tip = document.getElementById('tooltip');
     if (state.mode === 'schematic') {
       const wpt = screenToWorld(e.offsetX, e.offsetY);
@@ -1010,15 +1100,38 @@
 
   glCanvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const before = screenToWorld(e.offsetX, e.offsetY);
-    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    const pt = canvasCoords(e);
+    const before = screenToWorld(pt.x, pt.y);
+    // Normalize pixel / line / page wheel deltas across macOS trackpads & discrete mice
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 24;
+    else if (e.deltaMode === 2) dy *= 300;
+    if (e.ctrlKey) dy *= 2.5; // macOS trackpad pinch-to-zoom sends small ctrl+wheel deltas
+    // Clamp per-event delta and use gentle exponential scaling (~0.16% per px)
+    dy = Math.max(-100, Math.min(100, dy));
+    const factor = Math.exp(-dy * 0.0016);
     state.cam.scaleX = Math.max(0.05, Math.min(50000, state.cam.scaleX * factor));
     state.cam.scaleY = Math.max(0.05, Math.min(50000, state.cam.scaleY * factor));
-    const after = screenToWorld(e.offsetX, e.offsetY);
+    const after = screenToWorld(pt.x, pt.y);
     state.cam.panX += before.x - after.x;
     state.cam.panY += before.y - after.y;
     render();
   }, { passive: false });
+
+  // Keyboard shortcuts: 'f' / 'F' = fit view to screen, Escape = cancel box zoom
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement ? document.activeElement.tagName : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'f' || e.key === 'F') {
+      e.preventDefault();
+      fitView();
+    } else if (e.key === 'Escape' && state.boxZoom.active) {
+      state.boxZoom.active = false;
+      glCanvas.style.cursor = '';
+      render();
+    }
+  });
 
   glCanvas.addEventListener('click', async (e) => {
     if (state.dragMoved) return;
