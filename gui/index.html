@@ -23,7 +23,6 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; font-size: 13px; }
   #app { display: grid; grid-template-rows: 48px 1fr; grid-template-columns: 290px 1fr 330px; height: 100vh; width: 100vw; }
 
-  /* Top Header */
   header {
     grid-column: 1 / 4; background: var(--panel); border-bottom: 1px solid var(--border);
     display: flex; align-items: center; gap: 14px; padding: 0 14px; overflow-x: auto; white-space: nowrap;
@@ -53,7 +52,6 @@
   }
   .fps-tag { font-family: ui-monospace, monospace; font-size: 11px; color: var(--green); padding: 2px 7px; border: 1px solid #164e3f; background: #07261f; border-radius: 5px; }
 
-  /* Sidebars */
   aside {
     background: var(--panel); border-right: 1px solid var(--border);
     display: flex; flex-direction: column; overflow: hidden;
@@ -85,7 +83,6 @@
 
   #histCanvas { width: 100%; height: 118px; display: block; background: #0d1423; border-bottom: 1px solid var(--border); }
 
-  /* Center GPU Canvas */
   main { position: relative; overflow: hidden; background: #070b13; }
   #glCanvas, #hudCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #hudCanvas { pointer-events: none; }
@@ -107,7 +104,6 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); max-width: 360px; word-break: break-all;
   }
 
-  /* Right Inspector Tables */
   .stage-table { width: 100%; border-collapse: collapse; font-family: ui-monospace, monospace; font-size: 11px; }
   .stage-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 5px 6px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); }
   .stage-table td { padding: 4px 6px; border-bottom: 1px solid #182133; }
@@ -194,18 +190,34 @@
     return;
   }
 
-  // ---- WebGL2 Shader 1: Instanced Rectangles (up to 300k+ gates in 1 draw call) ----
+  // ---- WebGL2 Shader 1: Instanced IEEE Logic-Gate SDF + Full-Chip Overview Quads ----
+  // Shape codes (packed in aShapeBits):
+  //   bits 0..3 (shapeId):
+  //     0 = AND / NAND (flat left + D-semicircle right)
+  //     1 = OR  / NOR  (concave left arc + pointed ogive right)
+  //     2 = XOR / XNOR (double concave left arc + pointed ogive right)
+  //     3 = INV / BUF  (right-pointing triangle)
+  //     4 = MUX        (trapezoid)
+  //     5 = DFF / SEQ  (upright register box with CLK chevron)
+  //     6 = AOI / OAI / AO / OA (compound bevelled gate)
+  //     7 = FA / HA    (octagonal arithmetic block)
+  //     8 = MACRO/SRAM (double-bordered memory block)
+  //   bit 4 (+16): output inversion bubble (NAND, NOR, XNOR, INV, AOI, OAI, MUXN)
+  //   bit 5 (+32): on critical path (bright orange glow stroke)
   const rectVS = `#version 300 es
     precision highp float;
-    layout(location=0) in vec2 aCorner;      // unit quad [0..1]x[0..1]
-    layout(location=1) in vec4 aRect;        // x, y, w, h in world space
-    layout(location=2) in float aColorVal;   // scalar [0..1] or encoded mode value
+    layout(location=0) in vec2  aCorner;
+    layout(location=1) in vec4  aRect;
+    layout(location=2) in float aColorVal;
+    layout(location=3) in float aShapeBits;
     uniform vec2 uPan;
     uniform vec2 uScale;
     uniform vec2 uViewport;
-    uniform int  uColorMode;                 // 0=slack, 1=type, 2=hier
-    out vec3 vColor;
-    out vec2 vUV;
+    uniform int  uColorMode;
+    out vec3  vColor;
+    out vec2  vUV;
+    out vec2  vSize;
+    out float vShapeBits;
 
     vec3 hsl2rgb(float h, float s, float l) {
       vec3 rgb = clamp(abs(mod(h*6.0 + vec3(0.0,4.0,2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
@@ -214,13 +226,12 @@
 
     vec3 mapColor(float t, int mode) {
       if (mode == 1) {
-        if (t < 0.25) return vec3(0.14, 0.52, 0.85);      // comb: blue
-        if (t < 0.75) return vec3(0.58, 0.36, 0.92);      // seq: violet
-        return vec3(0.95, 0.62, 0.08);                    // macro: amber
+        if (t < 0.25) return vec3(0.14, 0.52, 0.85);
+        if (t < 0.75) return vec3(0.58, 0.36, 0.92);
+        return vec3(0.95, 0.62, 0.08);
       } else if (mode == 2) {
         return hsl2rgb(fract(t * 1.6180339 + 0.12), 0.68, 0.52);
       } else {
-        // Slack heatmap: 0.0=crimson, 0.45=amber/0ns, 0.75=emerald, 1.0=cyan
         if (t < 0.45) {
           float k = clamp(t / 0.45, 0.0, 1.0);
           return mix(vec3(0.94, 0.20, 0.22), vec3(0.96, 0.62, 0.07), k);
@@ -242,25 +253,203 @@
       gl_Position = vec4(ndc, 0.0, 1.0);
       vColor = mapColor(aColorVal, uColorMode);
       vUV = aCorner;
-    }
-  `;
-  const rectFS = `#version 300 es
-    precision highp float;
-    in vec3 vColor;
-    in vec2 vUV;
-    uniform float uBorder;
-    out vec4 outColor;
-    void main() {
-      float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
-      vec3 col = vColor;
-      if (uBorder > 0.0 && edge < uBorder) {
-        col = mix(col, vec3(0.92, 0.96, 1.0), 0.45);
-      }
-      outColor = vec4(col, 1.0);
+      vSize = aRect.zw;
+      vShapeBits = aShapeBits;
     }
   `;
 
-  // ---- WebGL2 Shader 2: Wire Lines ----
+  const rectFS = `#version 300 es
+    precision highp float;
+    in vec3  vColor;
+    in vec2  vUV;
+    in vec2  vSize;
+    in float vShapeBits;
+    uniform int uUseShapes;
+    out vec4 outColor;
+
+    // Signed distance to a rounded box in aspect-normalized space (height = 1, width = ar)
+    float sdBox(vec2 p, vec2 b) {
+      vec2 d = abs(p) - b;
+      return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+    }
+
+    float sdSegment(vec2 p, vec2 a, vec2 b) {
+      vec2 pa = p - a, ba = b - a;
+      float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+      return length(pa - ba * h);
+    }
+
+    // Triangle SDF (left vertical base at x=x0, y in [-hh, hh], tip at (x1, 0))
+    float sdTriRight(vec2 p, float x0, float x1, float hh) {
+      vec2 a = vec2(x0, -hh);
+      vec2 b = vec2(x1, 0.0);
+      vec2 c = vec2(x0,  hh);
+      vec2 e0 = b - a, e1 = c - b, e2 = a - c;
+      vec2 v0 = p - a, v1 = p - b, v2 = p - c;
+      vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+      vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+      vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+      float s = sign(e0.x * e2.y - e0.y * e2.x);
+      vec2 d = min(min(vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+                       vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+                       vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+      return -sqrt(d.x) * sign(d.y);
+    }
+
+    // D-shaped AND gate: flat left x=x0, semicircular right cap centered at (xc, 0) with radius r
+    float sdAndGate(vec2 p, float x0, float xc, float r) {
+      float dRect = sdBox(p - vec2((x0 + xc) * 0.5, 0.0), vec2((xc - x0) * 0.5, r));
+      float dCirc = length(p - vec2(xc, 0.0)) - r;
+      return min(dRect, dCirc);
+    }
+
+    // Curved OR gate body: concave left parabola + convex pointed IEEE ogive right tip
+    float sdOrGate(vec2 p, float xL, float xR, float hh) {
+      float yn = clamp(p.y / hh, -1.35, 1.35);
+      float a = abs(yn);
+      float leftEdge  = xL + 0.28 * (1.0 - yn * yn);
+      float rightEdge = xR - (xR - xL - 0.16) * (a * a * (0.45 + 0.45 * a));
+      float dx = max(leftEdge - p.x, p.x - rightEdge);
+      float dy = abs(p.y) - hh;
+      if (dx > 0.0 && dy > 0.0) return length(vec2(dx, dy));
+      return max(dx, dy);
+    }
+
+    // Trapezoid MUX: left half-height hhL, right half-height hhR
+    float sdMux(vec2 p, float xL, float xR, float hhL, float hhR) {
+      float t = clamp((p.x - xL) / max(0.001, xR - xL), 0.0, 1.0);
+      float hh = mix(hhL, hhR, t);
+      float dx = max(xL - p.x, p.x - xR);
+      float dy = abs(p.y) - hh;
+      if (dx > 0.0 && dy > 0.0) return length(vec2(dx, dy));
+      return max(dx, dy);
+    }
+
+    // Chamfered / octagonal box
+    float sdOctBox(vec2 p, vec2 b, float ch) {
+      vec2 q = abs(p) - b;
+      float dBox = max(q.x, q.y);
+      float dDiag = (q.x + q.y + ch) * 0.70710678;
+      return max(dBox, dDiag);
+    }
+
+    void main() {
+      if (uUseShapes == 0) {
+        outColor = vec4(vColor, 1.0);
+        return;
+      }
+
+      int bits = int(vShapeBits + 0.5);
+      int shapeId = bits & 15;
+      bool hasBubble = ((bits & 16) != 0);
+      bool onPath = ((bits & 32) != 0);
+
+      // Work in isotropic coordinates: y in [-0.5, 0.5], x in [-ar*0.5, ar*0.5]
+      float ar = max(1.0, vSize.x / max(1.0, vSize.y));
+      vec2 p = vec2((vUV.x - 0.5) * ar, vUV.y - 0.5);
+      float halfW = ar * 0.5;
+      float px = max(0.004, fwidth(p.y) * 1.15);
+
+      float xL = -halfW + 0.14;
+      float xR =  halfW - (hasBubble ? 0.36 : 0.14);
+      float hh = 0.42;
+
+      float dBody = 1.0;
+      float extraStroke = 1.0; // extra crisp vector strokes (XOR arc, DFF clock chevron, pin stubs)
+
+      if (shapeId == 0) {
+        // AND / NAND: D-shape (flat left + true semicircular right cap)
+        float xc = max(xL + 0.15, xR - hh);
+        dBody = sdAndGate(p, xL, xc, hh);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.20), vec2(xL, -0.20)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.20), vec2(xL,  0.20)));
+      } else if (shapeId == 1 || shapeId == 2) {
+        // OR / NOR / XOR / XNOR
+        float bodyXL = (shapeId == 2) ? (xL + 0.16) : xL;
+        dBody = sdOrGate(p, bodyXL, xR, hh);
+        if (shapeId == 2) {
+          // Second curved input arc for XOR / XNOR
+          float yn = clamp(p.y / hh, -1.0, 1.0);
+          float arcX = xL + 0.28 * (1.0 - yn * yn);
+          float dArc = abs(p.x - arcX);
+          if (abs(p.y) > hh) dArc = length(vec2(dArc, abs(p.y) - hh));
+          extraStroke = min(extraStroke, dArc);
+        }
+        float pinEnd = (shapeId == 2) ? (xL + 0.18) : (xL + 0.22);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.20), vec2(pinEnd, -0.20)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.20), vec2(pinEnd,  0.20)));
+      } else if (shapeId == 3) {
+        // INV / BUF: equilateral-proportioned right-pointing triangle
+        dBody = sdTriRight(p, xL + 0.08, xR, 0.42);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, 0.0), vec2(xL + 0.08, 0.0)));
+      } else if (shapeId == 4) {
+        // MUX: classic upright trapezoid + bottom select stub
+        dBody = sdMux(p, xL + 0.06, xR, 0.44, 0.24);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.20), vec2(xL + 0.06, -0.20)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.20), vec2(xL + 0.06,  0.20)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(0.0, 0.34), vec2(0.0, 0.50))); // sel pin
+      } else if (shapeId == 5) {
+        // DFF / SDFF / LATCH / ICG: upright register box + crisp clock chevron >
+        dBody = sdBox(p, vec2(halfW - 0.14, 0.44)) - 0.03;
+        float bxL = -halfW + 0.14;
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxL, 0.14), vec2(bxL + 0.20, 0.25)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxL + 0.20, 0.25), vec2(bxL, 0.36)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.20), vec2(bxL, -0.20)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.25), vec2(bxL,  0.25)));
+      } else if (shapeId == 6) {
+        // AOI / OAI / AO / OA compound gate: chamfered shield
+        dBody = sdOctBox(p - vec2((xL + xR) * 0.5, 0.0), vec2((xR - xL) * 0.5, 0.42), 0.19);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.24), vec2(xL, -0.24)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.00), vec2(xL,  0.00)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.24), vec2(xL,  0.24)));
+      } else if (shapeId == 7) {
+        // FA / HA arithmetic cell: octagonal body
+        dBody = sdOctBox(p, vec2(halfW - 0.14, 0.43), 0.22);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.20), vec2(-halfW + 0.14, -0.20)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.20), vec2(-halfW + 0.14,  0.20)));
+      } else {
+        // SRAM / Macro: double-bordered block
+        dBody = sdBox(p, vec2(halfW - 0.10, 0.44));
+        float dInner = abs(sdBox(p, vec2(halfW - 0.19, 0.36)));
+        extraStroke = min(extraStroke, dInner);
+      }
+
+      // Output lead stub & optional inversion bubble
+      float bubbleR = 0.105;
+      float dBubbleFill = 1.0;
+      float dBubbleRing = 1.0;
+      if (hasBubble) {
+        vec2 bc = vec2(xR + bubbleR + 0.01, 0.0);
+        dBubbleFill = length(p - bc) - bubbleR;
+        dBubbleRing = abs(dBubbleFill);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bc.x + bubbleR, 0.0), vec2(halfW, 0.0)));
+      } else {
+        extraStroke = min(extraStroke, sdSegment(p, vec2(xR, 0.0), vec2(halfW, 0.0)));
+      }
+
+      float strokeW = onPath ? 0.042 : 0.026;
+      vec3 strokeCol = onPath ? vec3(1.0, 0.56, 0.20) : mix(vColor, vec3(0.92, 0.96, 1.0), 0.62);
+      vec3 fillCol   = mix(vec3(0.06, 0.09, 0.16), vColor, 0.42);
+      if (onPath) fillCol = mix(vec3(0.11, 0.12, 0.18), vColor, 0.55);
+
+      float bodyFillA   = 1.0 - smoothstep(-px, px, dBody);
+      float bodyStrokeA = 1.0 - smoothstep(strokeW - px, strokeW + px, abs(dBody));
+      float bubFillA    = hasBubble ? (1.0 - smoothstep(-px, px, dBubbleFill)) : 0.0;
+      float bubStrokeA  = hasBubble ? (1.0 - smoothstep(strokeW - px, strokeW + px, dBubbleRing)) : 0.0;
+      float extraA      = 1.0 - smoothstep(0.022 - px, 0.022 + px, extraStroke);
+
+      float alpha = max(max(bodyFillA, bodyStrokeA), max(max(bubFillA, bubStrokeA), extraA));
+      if (alpha < 0.02) discard;
+
+      vec3 col = fillCol;
+      if (bubFillA > 0.01) col = mix(col, vec3(0.05, 0.08, 0.14), bubFillA);
+      float borderMix = max(max(bodyStrokeA, bubStrokeA), extraA);
+      col = mix(col, strokeCol, borderMix);
+      outColor = vec4(col, alpha);
+    }
+  `;
+
+  // ---- WebGL2 Shader 2: Orthogonal Manhattan Wire Lines ----
   const lineVS = `#version 300 es
     precision highp float;
     layout(location=0) in vec2 aPos;
@@ -288,9 +477,7 @@
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-      throw new Error(gl.getShaderInfoLog(sh));
-    }
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
     return sh;
   }
   function createProgram(vs, fs) {
@@ -305,7 +492,44 @@
   const rectProg = createProgram(rectVS, rectFS);
   const lineProg = createProgram(lineVS, lineFS);
 
-  // Unit quad VAO + instanced VBO
+  // Classify Liberty cell type name -> IEEE schematic symbol shape + inversion bubble
+  function classifyGateShape(typeName, cat, onPath) {
+    const u = (typeName || '').toUpperCase().replace(/^SC28_/, '').replace(/^\$_/, '');
+    let shape = 6; // default compound box
+    let bubble = false;
+    if (cat === 2 || u.includes('FAKERAM') || u.includes('SRAM')) {
+      shape = 8; bubble = false;
+    } else if (cat === 1 || /^(DFF|SDFF|ADFF|DFQ|DFK|DFC|DFN|LHQ|LATCH|DLH|CLKGATE|CKLNQ|ICG)/.test(u)) {
+      shape = 5; bubble = false;
+    } else if (/^(FA|HA|FADD|HADD|ADDH|ADDF)/.test(u)) {
+      shape = 7; bubble = false;
+    } else if (/^(XNOR|XNR)/.test(u)) {
+      shape = 2; bubble = true;
+    } else if (/^(XOR|XR)/.test(u)) {
+      shape = 2; bubble = false;
+    } else if (/^(NAND|ND[0-9])/.test(u)) {
+      shape = 0; bubble = true;
+    } else if (/^(AND|AN[0-9])/.test(u)) {
+      shape = 0; bubble = false;
+    } else if (/^(NOR|NR[0-9])/.test(u)) {
+      shape = 1; bubble = true;
+    } else if (/^(OR[0-9]|OR_)/.test(u)) {
+      shape = 1; bubble = false;
+    } else if (/^(INV|CKND|NOT)/.test(u)) {
+      shape = 3; bubble = true;
+    } else if (/^(BUF|CKBD|DEL|TIE)/.test(u)) {
+      shape = 3; bubble = false;
+    } else if (/^(MUX|MX)/.test(u)) {
+      shape = 4; bubble = (u.includes('N') && !u.includes('MUX2_'));
+    } else if (/^(AOI|OAI|MAOI|MOAI|IAO|IOA)/.test(u)) {
+      shape = 6; bubble = true;
+    } else if (/^(AO|OA)/.test(u)) {
+      shape = 6; bubble = false;
+    }
+    return shape + (bubble ? 16 : 0) + (onPath ? 32 : 0);
+  }
+
+  // Unit quad VAO + instanced VBO + shapeBits VBO
   const rectVAO = gl.createVertexArray();
   gl.bindVertexArray(rectVAO);
   const quadVBO = gl.createBuffer();
@@ -322,6 +546,12 @@
   gl.enableVertexAttribArray(2);
   gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 20, 16);
   gl.vertexAttribDivisor(2, 1);
+
+  const shapeVBO = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, shapeVBO);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribDivisor(3, 1);
   gl.bindVertexArray(null);
 
   // Wire lines VAO
@@ -335,10 +565,12 @@
   gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
   gl.bindVertexArray(null);
 
-  // ---- Application State ----
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
   const state = {
-    mode: 'schematic',      // 'schematic' | 'overview'
-    colorMode: 'slack',     // 'slack' | 'type' | 'hier'
+    mode: 'schematic',
+    colorMode: 'slack',
     depth: 2,
     summary: null,
     paths: [],
@@ -363,8 +595,7 @@
 
   function resizeCanvases() {
     const dpr = window.devicePixelRatio || 1;
-    const w = glCanvas.clientWidth;
-    const h = glCanvas.clientHeight;
+    const w = glCanvas.clientWidth, h = glCanvas.clientHeight;
     glCanvas.width = Math.max(1, Math.floor(w * dpr));
     glCanvas.height = Math.max(1, Math.floor(h * dpr));
     hudCanvas.width = glCanvas.width;
@@ -404,9 +635,9 @@
           minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
           minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y + n.h);
         }
-        const bw = Math.max(200, maxX - minX + 120);
-        const bh = Math.max(120, maxY - minY + 120);
-        const s = Math.min(vw / bw, vh / bh, 1.45);
+        const bw = Math.max(200, maxX - minX + 140);
+        const bh = Math.max(120, maxY - minY + 140);
+        const s = Math.min(vw / bw, vh / bh, 1.5);
         state.cam = { panX: (minX + maxX) * 0.5, panY: (minY + maxY) * 0.5, scaleX: s, scaleY: s };
       }
     }
@@ -416,7 +647,8 @@
   function uploadSchematicToGPU() {
     const nodes = state.cone.nodes;
     const edges = state.cone.edges;
-    const instData = new Float32Array(nodes.length * 5);
+    const instData  = new Float32Array(nodes.length * 5);
+    const shapeData = new Float32Array(nodes.length);
     const minS = state.summary ? Math.min(-0.05, state.summary.min_slack_ns) : -0.1;
     const maxS = Math.max(0.25, state.summary ? state.summary.clock_period_ns * 0.5 : 1.0);
 
@@ -437,27 +669,36 @@
         else colVal = Math.min(1, 0.45 + 0.55 * (n.slack / maxS));
       }
       instData[i * 5 + 4] = colVal;
+      shapeData[i] = classifyGateShape(n.type, n.cat, n.on_path);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, instVBO);
     gl.bufferData(gl.ARRAY_BUFFER, instData, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, shapeVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, shapeData, gl.DYNAMIC_DRAW);
     state.instCount = nodes.length;
 
-    // Build orthogonal 3-segment Manhattan wires: (x1,y1) -> (midX,y1) -> (midX,y2) -> (x2,y2)
+    // Distribute multiple incoming wires vertically across a gate's left pin stubs
+    const inCount = new Array(nodes.length).fill(0);
+    const inIdx   = new Array(nodes.length).fill(0);
+    for (const e of edges) { if (nodes[e.dst]) inCount[e.dst]++; }
+
     const lineFloats = [];
     const pushSeg = (x1, y1, x2, y2, r, g, b) => {
       lineFloats.push(x1, y1, r, g, b, x2, y2, r, g, b);
     };
-    // Draw non-critical edges first, then critical-path edges on top
     const ordered = [...edges].sort((a, b) => (a.on_path ? 1 : 0) - (b.on_path ? 1 : 0));
     for (const e of ordered) {
       const u = nodes[e.src], v = nodes[e.dst];
       if (!u || !v) continue;
+      const k = inIdx[e.dst]++;
+      const tot = Math.max(1, inCount[e.dst]);
+      const pinFrac = tot === 1 ? 0.5 : (0.28 + 0.44 * (k / (tot - 1)));
       const x1 = u.x + u.w, y1 = u.y + u.h * 0.5;
-      const x2 = v.x,       y2 = v.y + v.h * 0.5;
-      const midX = (x1 + x2) * 0.5;
-      const r = e.on_path ? 0.98 : 0.28;
-      const g = e.on_path ? 0.36 : 0.42;
-      const b = e.on_path ? 0.22 : 0.58;
+      const x2 = v.x,       y2 = v.y + v.h * pinFrac;
+      const midX = x1 + (x2 - x1) * (0.45 + 0.10 * ((k % 3) - 1));
+      const r = e.on_path ? 0.99 : 0.30;
+      const g = e.on_path ? 0.46 : 0.44;
+      const b = e.on_path ? 0.18 : 0.62;
       pushSeg(x1, y1, midX, y1, r, g, b);
       pushSeg(midX, y1, midX, y2, r, g, b);
       pushSeg(midX, y2, x2, y2, r, g, b);
@@ -517,31 +758,33 @@
       }
     } else if (state.mode === 'schematic') {
       const zoom = state.cam.scaleX;
-      if (zoom > 0.25) {
+      if (zoom > 0.32) {
+        hud.save();
+        hud.shadowColor = 'rgba(7, 11, 19, 0.92)';
+        hud.shadowBlur = 4;
         for (const n of state.cone.nodes) {
           const tl = worldToScreen(n.x, n.y);
           const rw = n.w * zoom, rh = n.h * zoom;
           if (tl.x + rw < 0 || tl.y + rh < 0 || tl.x > w || tl.y > h) continue;
-          if (n.on_path) {
-            hud.strokeStyle = '#fb923c';
-            hud.lineWidth = 2;
-            hud.strokeRect(tl.x - 1, tl.y - 1, rw + 2, rh + 2);
+          const fs = Math.min(12.5, Math.max(8, Math.floor(10.5 * zoom)));
+          hud.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          hud.fillStyle = '#f8fafc';
+          hud.textAlign = 'center';
+          const xFrac = n._shapeId === 3 ? 0.38 : (n._hasBubble ? 0.42 : 0.48);
+          const cx = tl.x + rw * xFrac;
+          const cy = tl.y + rh * 0.55;
+          const maxChars = Math.max(5, Math.floor((rw * 0.72) / (fs * 0.60)));
+          hud.fillText(n.type.slice(0, maxChars), cx, cy);
+          if (zoom > 0.55) {
+            const fs2 = Math.max(8, fs - 1.5);
+            hud.font = `500 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            hud.fillStyle = 'rgba(148, 163, 184, 0.92)';
+            const shortName = n.name.length > 22 ? '…' + n.name.slice(-21) : n.name;
+            hud.fillText(shortName, tl.x + rw * 0.5, tl.y + rh + fs2 + 2);
           }
-          if (zoom > 0.42) {
-            const fs = Math.min(12, Math.max(9, Math.floor(11 * zoom)));
-            hud.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-            hud.fillStyle = '#ffffff';
-            const maxChars = Math.max(6, Math.floor((rw - 10) / (fs * 0.62)));
-            hud.fillText(n.type.slice(0, maxChars), tl.x + 6, tl.y + rh * 0.42);
-            if (zoom > 0.60) {
-              const fs2 = Math.max(8, fs - 2);
-              hud.font = `500 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-              hud.fillStyle = 'rgba(241, 245, 249, 0.85)';
-              const shortName = n.name.length > maxChars ? '…' + n.name.slice(-(maxChars - 1)) : n.name;
-              hud.fillText(shortName, tl.x + 6, tl.y + rh * 0.78);
-            }
-          }
+          hud.textAlign = 'left';
         }
+        hud.restore();
       }
     }
   }
@@ -551,7 +794,6 @@
     gl.clear(gl.COLOR_BUFFER_BIT);
     const vw = glCanvas.clientWidth, vh = glCanvas.clientHeight;
 
-    // 1. Draw wires in schematic mode
     if (state.mode === 'schematic' && state.lineVertCount > 0) {
       gl.useProgram(lineProg);
       gl.uniform2f(gl.getUniformLocation(lineProg, 'uPan'), state.cam.panX, state.cam.panY);
@@ -561,14 +803,13 @@
       gl.drawArrays(gl.LINES, 0, state.lineVertCount);
     }
 
-    // 2. Draw all instanced cells/gates in a single GPU draw call!
     if (state.instCount > 0) {
       gl.useProgram(rectProg);
       gl.uniform2f(gl.getUniformLocation(rectProg, 'uPan'), state.cam.panX, state.cam.panY);
       gl.uniform2f(gl.getUniformLocation(rectProg, 'uScale'), state.cam.scaleX, state.cam.scaleY);
       gl.uniform2f(gl.getUniformLocation(rectProg, 'uViewport'), vw, vh);
       gl.uniform1i(gl.getUniformLocation(rectProg, 'uColorMode'), colorModeInt());
-      gl.uniform1f(gl.getUniformLocation(rectProg, 'uBorder'), state.mode === 'schematic' ? 0.05 : 0.0);
+      gl.uniform1i(gl.getUniformLocation(rectProg, 'uUseShapes'), state.mode === 'schematic' ? 1 : 0);
       gl.bindVertexArray(rectVAO);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, state.instCount);
     }
@@ -579,7 +820,8 @@
     const now = performance.now();
     if (now - state.fpsLast > 600) {
       const fps = Math.round((state.fpsFrames * 1000) / (now - state.fpsLast));
-      document.getElementById('gpuTag').textContent = `WebGL2 · ${state.instCount.toLocaleString()} quads · ${fps} FPS`;
+      const kind = state.mode === 'schematic' ? 'IEEE gates' : 'quads';
+      document.getElementById('gpuTag').textContent = `WebGL2 · ${state.instCount.toLocaleString()} ${kind} · ${fps} FPS`;
       state.fpsFrames = 0;
       state.fpsLast = now;
     }
@@ -640,6 +882,36 @@
     document.getElementById('btnCenterCone').onclick = () => loadCellCone(node.name);
   }
 
+  // Give each gate classic IEEE/ANSI symbol proportions centered on its Sugiyama slot
+  function normalizeConeSymbols(cone) {
+    if (!cone || !cone.nodes) return;
+    // [width, height] per shapeId inside the 230x88 schematic grid cell
+    const dims = {
+      0: [110, 62], // AND / NAND
+      1: [110, 62], // OR / NOR
+      2: [114, 62], // XOR / XNOR
+      3: [92,  58], // INV / BUF
+      4: [88,  64], // MUX
+      5: [94,  66], // DFF / SEQ
+      6: [114, 62], // AOI / OAI / AO / OA
+      7: [108, 64], // FA / HA
+      8: [152, 68], // SRAM / Macro
+    };
+    for (const n of cone.nodes) {
+      const bits = classifyGateShape(n.type, n.cat, n.on_path);
+      const sid = bits & 15;
+      const [sw, sh] = dims[sid] || [110, 62];
+      const cx = n.x + n.w * 0.5;
+      const cy = n.y + n.h * 0.5;
+      n.x = cx - sw * 0.5;
+      n.y = cy - sh * 0.5;
+      n.w = sw;
+      n.h = sh;
+      n._shapeId = sid;
+      n._hasBubble = (bits & 16) !== 0;
+    }
+  }
+
   async function loadPathCone(idx) {
     state.mode = 'schematic';
     state.selectedPath = idx;
@@ -649,6 +921,7 @@
     if (state.paths[idx]) renderStageTable(state.paths[idx]);
     const res = await fetch(`/api/cone?path=${idx}&depth=${state.depth}`);
     state.cone = await res.json();
+    normalizeConeSymbols(state.cone);
     document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (double-click any gate to pivot)`;
     uploadSchematicToGPU();
     updateLegend();
@@ -661,6 +934,7 @@
     document.getElementById('btnOverview').classList.remove('active');
     const res = await fetch(`/api/cone?cell=${encodeURIComponent(cellName)}&depth=${state.depth}`);
     state.cone = await res.json();
+    normalizeConeSymbols(state.cone);
     document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets`;
     uploadSchematicToGPU();
     updateLegend();
@@ -682,6 +956,8 @@
     state.overviewCount = floats.length / 5;
     gl.bindBuffer(gl.ARRAY_BUFFER, instVBO);
     gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, shapeVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(state.overviewCount), gl.STATIC_DRAW);
     state.instCount = state.overviewCount;
     state.lineVertCount = 0;
     document.getElementById('viewBanner').textContent =
@@ -690,7 +966,6 @@
     fitView();
   }
 
-  // ---- Mouse Interaction (Pan / Cursor-Anchored Zoom / Hover / Click / Double-Click) ----
   glCanvas.addEventListener('mousedown', (e) => {
     state.dragging = true;
     state.dragMoved = false;
@@ -758,12 +1033,9 @@
   });
 
   glCanvas.addEventListener('dblclick', () => {
-    if (state.mode === 'schematic' && state.hoverNode) {
-      loadCellCone(state.hoverNode.name);
-    }
+    if (state.mode === 'schematic' && state.hoverNode) loadCellCone(state.hoverNode.name);
   });
 
-  // ---- Controls ----
   document.getElementById('btnSchematic').onclick = () => loadPathCone(state.selectedPath);
   document.getElementById('btnOverview').onclick = () => loadOverview();
   document.getElementById('btnFit').onclick = () => fitView();
@@ -800,7 +1072,6 @@
     }, 140);
   });
 
-  // ---- Initial Load ----
   async function boot() {
     const [sumRes, pathRes] = await Promise.all([fetch('/api/summary'), fetch('/api/paths?max=30')]);
     const sum = await sumRes.json();
@@ -825,7 +1096,6 @@
 
     drawHistogram(sum.histogram);
 
-    // Populate timing path list
     const plist = document.getElementById('pathList');
     plist.innerHTML = '';
     for (const p of state.paths) {
@@ -840,7 +1110,6 @@
       plist.appendChild(div);
     }
 
-    // Populate hierarchy area breakdown
     const hlist = document.getElementById('hierList');
     hlist.innerHTML = '';
     const maxArea = Math.max(1, ...(sum.hierarchy || []).map(h => h.area));
