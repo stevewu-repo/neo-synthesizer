@@ -81,98 +81,140 @@ const PathGroupReport* StaReport::find_path_group(const std::string& name) const
 std::string StaReport::format_report_timing(uint32_t max_paths,
                                             int sig_digits,
                                             bool show_nets,
-                                            const std::string& group_filter) const {
+                                            const std::string& group_filter,
+                                            const std::string& delay_type) const {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(std::clamp(sig_digits, 2, 6));
-    oss << "****************************************\n"
-        << "Report : timing\n"
-        << "        -path full\n"
-        << "        -delay max\n";
-    if (!group_filter.empty()) {
-        oss << "        -group " << group_filter << "\n";
-    }
-    oss << "        -max_paths " << max_paths << "\n"
-        << "Tool   : Neo Synthesizer\n"
-        << "****************************************\n\n";
 
-    const std::vector<TimingPath>* src_paths = &top_paths;
-    if (!group_filter.empty()) {
-        const PathGroupReport* pg = find_path_group(group_filter);
-        if (!pg || pg->top_paths.empty()) {
-            oss << "No constrained timing paths found in path group '" << group_filter << "'.\n";
-            return oss.str();
+    auto emit_block = [&](const std::string& mode_str,
+                          const std::vector<TimingPath>* src_paths) {
+        oss << "****************************************\n"
+            << "Report : timing\n"
+            << "        -path full\n"
+            << "        -delay " << mode_str << "\n";
+        if (!group_filter.empty()) {
+            oss << "        -group " << group_filter << "\n";
         }
-        src_paths = &pg->top_paths;
-    }
-
-    if (src_paths->empty()) {
-        oss << "No constrained timing paths found.\n";
-        return oss.str();
-    }
-
-    const size_t count = std::min<size_t>(max_paths, src_paths->size());
-    for (size_t idx = 0; idx < count; ++idx) {
-        const auto& tp = (*src_paths)[idx];
-        const std::string grp_label = !tp.path_group.empty()
-                                          ? tp.path_group
-                                          : (tp.clock_name.empty() ? std::string("default") : tp.clock_name);
-        oss << "  Startpoint: " << tp.startpoint << "\n"
-            << "  Endpoint:   " << tp.endpoint << "\n"
-            << "  Path Group: " << grp_label << "\n"
-            << "  Path Type:  max\n\n"
-            << "  Point                                              Incr       Path\n"
-            << "  --------------------------------------------------------------------\n";
-
-        if (tp.input_delay_ns > 0.0) {
-            oss << "  " << std::left << std::setw(48) << ("input external delay (" + tp.startpoint + ")")
-                << std::right << std::setw(10) << tp.input_delay_ns
-                << std::setw(10) << tp.input_delay_ns << "\n";
+        oss << "        -max_paths " << max_paths << "\n";
+        if (src_paths && !src_paths->empty() && src_paths->front().is_pba) {
+            oss << "        -pba_mode path\n";
         }
-        for (const auto& st : tp.steps) {
-            std::string label = st.cell_name + " (" + st.cell_type + ")";
-            oss << "  " << std::left << std::setw(48) << label
-                << std::right << std::setw(10) << st.stage_delay_ns
-                << std::setw(10) << st.arrival_ns << " " << st.transition << "\n";
-            if (show_nets) {
-                oss << "    net: " << st.signal_name
-                    << " (cap=" << st.load_cap_pf << " pF";
-                if (st.wire_cap_pf > 0.0 || st.wire_delay_ns > 0.0) {
-                    oss << ", Cwire=" << st.wire_cap_pf << " pF, Rwire_d=" << st.wire_delay_ns << " ns";
-                }
-                oss << ", slew=" << st.output_slew_ns << " ns)\n";
+        oss << "Tool   : Neo Synthesizer\n"
+            << "****************************************\n\n";
+
+        if (!src_paths || src_paths->empty()) {
+            if (!group_filter.empty()) {
+                oss << "No constrained timing paths found in path group '" << group_filter << "'.\n";
+            } else {
+                oss << "No constrained timing paths found.\n";
             }
+            return;
         }
-        oss << "  " << std::left << std::setw(48) << "data arrival time"
-            << std::right << std::setw(20) << tp.data_arrival_ns << "\n\n";
 
-        oss << "  " << std::left << std::setw(48)
-            << ("clock " + (tp.clock_name.empty() ? std::string("default") : tp.clock_name) + " (rise edge)")
-            << std::right << std::setw(10) << tp.clock_period_ns
-            << std::setw(10) << tp.clock_period_ns << "\n";
-        double running_req = tp.clock_period_ns;
-        if (tp.clock_uncertainty_ns > 0.0) {
-            running_req -= tp.clock_uncertainty_ns;
-            oss << "  " << std::left << std::setw(48) << "clock uncertainty"
-                << std::right << std::setw(10) << (-tp.clock_uncertainty_ns)
-                << std::setw(10) << running_req << "\n";
+        const size_t count = std::min<size_t>(max_paths, src_paths->size());
+        for (size_t idx = 0; idx < count; ++idx) {
+            const auto& tp = (*src_paths)[idx];
+            const std::string grp_label = !tp.path_group.empty()
+                                              ? tp.path_group
+                                              : (tp.clock_name.empty() ? std::string("default") : tp.clock_name);
+            oss << "  Startpoint: " << tp.startpoint << "\n"
+                << "  Endpoint:   " << tp.endpoint << "\n"
+                << "  Path Group: " << grp_label << "\n"
+                << "  Path Type:  " << (tp.is_hold ? "min" : "max")
+                << (tp.is_pba ? " [PBA]" : "") << "\n";
+            if (!tp.launch_clock_name.empty() && tp.launch_clock_name != tp.clock_name) {
+                oss << "  Launch Clk: " << tp.launch_clock_name
+                    << " -> Capture Clk: " << tp.clock_name << "\n";
+            }
+            oss << "\n"
+                << "  Point                                              Incr       Path\n"
+                << "  --------------------------------------------------------------------\n";
+
+            if (tp.input_delay_ns != 0.0) {
+                oss << "  " << std::left << std::setw(48) << ("input external delay (" + tp.startpoint + ")")
+                    << std::right << std::setw(10) << tp.input_delay_ns
+                    << std::setw(10) << tp.input_delay_ns << "\n";
+            }
+            for (const auto& st : tp.steps) {
+                std::string label = st.cell_name + " (" + st.cell_type + ")";
+                oss << "  " << std::left << std::setw(48) << label
+                    << std::right << std::setw(10) << st.stage_delay_ns
+                    << std::setw(10) << st.arrival_ns << " " << st.transition << "\n";
+                if (show_nets) {
+                    oss << "    net: " << st.signal_name
+                        << " (cap=" << st.load_cap_pf << " pF";
+                    if (st.wire_cap_pf > 0.0 || st.wire_delay_ns > 0.0) {
+                        oss << ", Cwire=" << st.wire_cap_pf << " pF, Rwire_d=" << st.wire_delay_ns << " ns";
+                    }
+                    oss << ", slew=" << st.output_slew_ns << " ns)\n";
+                }
+            }
+            oss << "  " << std::left << std::setw(48) << "data arrival time"
+                << std::right << std::setw(20) << tp.data_arrival_ns << "\n\n";
+
+            const double clk_edge = tp.is_hold ? 0.0 : tp.clock_period_ns;
+            oss << "  " << std::left << std::setw(48)
+                << ("clock " + (tp.clock_name.empty() ? std::string("default") : tp.clock_name) + " (rise edge)")
+                << std::right << std::setw(10) << clk_edge
+                << std::setw(10) << clk_edge << "\n";
+            double running_req = clk_edge;
+            if (tp.clock_uncertainty_ns > 0.0) {
+                const double unc_delta = tp.is_hold ? tp.clock_uncertainty_ns : -tp.clock_uncertainty_ns;
+                running_req += unc_delta;
+                oss << "  " << std::left << std::setw(48) << "clock uncertainty"
+                    << std::right << std::setw(10) << unc_delta
+                    << std::setw(10) << running_req << "\n";
+            }
+            if (tp.endpoint_is_port && tp.output_delay_ns != 0.0) {
+                running_req -= tp.output_delay_ns;
+                oss << "  " << std::left << std::setw(48) << "output external delay"
+                    << std::right << std::setw(10) << (-tp.output_delay_ns)
+                    << std::setw(10) << running_req << "\n";
+            } else if (!tp.endpoint_is_port && tp.is_hold && tp.hold_ns != 0.0) {
+                running_req += tp.hold_ns;
+                oss << "  " << std::left << std::setw(48) << "library hold time"
+                    << std::right << std::setw(10) << tp.hold_ns
+                    << std::setw(10) << running_req << "\n";
+            } else if (!tp.endpoint_is_port && !tp.is_hold && tp.setup_ns > 0.0) {
+                running_req -= tp.setup_ns;
+                oss << "  " << std::left << std::setw(48) << "library setup time"
+                    << std::right << std::setw(10) << (-tp.setup_ns)
+                    << std::setw(10) << running_req << "\n";
+            }
+            oss << "  " << std::left << std::setw(48) << "data required time"
+                << std::right << std::setw(20) << tp.data_required_ns << "\n"
+                << "  --------------------------------------------------------------------\n"
+                << "  " << std::left << std::setw(48)
+                << (tp.slack_ns >= -1e-9 ? "slack (MET)" : "slack (VIOLATED)")
+                << std::right << std::setw(20) << tp.slack_ns << "\n";
+            if (tp.is_pba) {
+                oss << "  " << std::left << std::setw(48) << "pba slack recovery (vs GBA)"
+                    << std::right << std::setw(20) << (tp.slack_ns - tp.gba_slack_ns) << "\n";
+            }
+            oss << "\n";
         }
-        if (tp.endpoint_is_port && tp.output_delay_ns != 0.0) {
-            running_req -= tp.output_delay_ns;
-            oss << "  " << std::left << std::setw(48) << "output external delay"
-                << std::right << std::setw(10) << (-tp.output_delay_ns)
-                << std::setw(10) << running_req << "\n";
-        } else if (!tp.endpoint_is_port && tp.setup_ns > 0.0) {
-            running_req -= tp.setup_ns;
-            oss << "  " << std::left << std::setw(48) << "library setup time"
-                << std::right << std::setw(10) << (-tp.setup_ns)
-                << std::setw(10) << running_req << "\n";
+    };
+
+    const bool want_max = (delay_type != "min");
+    const bool want_min = (delay_type == "min" || delay_type == "min_max");
+    if (want_max) {
+        const std::vector<TimingPath>* src = &top_paths;
+        if (!group_filter.empty()) {
+            const PathGroupReport* pg = find_path_group(group_filter);
+            src = pg ? &pg->top_paths : nullptr;
         }
-        oss << "  " << std::left << std::setw(48) << "data required time"
-            << std::right << std::setw(20) << tp.data_required_ns << "\n"
-            << "  --------------------------------------------------------------------\n"
-            << "  " << std::left << std::setw(48)
-            << (tp.slack_ns >= -1e-9 ? "slack (MET)" : "slack (VIOLATED)")
-            << std::right << std::setw(20) << tp.slack_ns << "\n\n";
+        emit_block("max", src);
+    }
+    if (want_min) {
+        std::vector<TimingPath> filtered_hold;
+        const std::vector<TimingPath>* src = &hold_top_paths;
+        if (!group_filter.empty()) {
+            for (const auto& hp : hold_top_paths) {
+                if (hp.path_group == group_filter) filtered_hold.push_back(hp);
+            }
+            src = &filtered_hold;
+        }
+        emit_block("min", src);
     }
     return oss.str();
 }
@@ -223,7 +265,10 @@ std::string StaReport::format_report_qor(const std::string& design_name) const {
             << "-----------------------------------\n"
             << "Critical Path Slack (WNS):    " << min_slack_ns << "\n"
             << "Total Negative Slack (TNS):   " << tns_ns << "\n"
-            << "No. of Violating Paths:       " << violating_endpoints << "\n\n";
+            << "No. of Violating Paths:       " << violating_endpoints << "\n"
+            << "Worst Hold Slack:             " << min_hold_slack_ns << "\n"
+            << "Total Hold Violation:         " << hold_tns_ns << "\n"
+            << "No. of Hold Violating Paths:  " << hold_violating_endpoints << "\n\n";
     } else {
         oss << "Timing Path Group '" << (top_paths.empty() || top_paths[0].clock_name.empty()
                                             ? "default"
@@ -526,8 +571,239 @@ StaReport analyze(const ir::Module& mod,
         }
     }
 
-    // Forward pass: Separate Rise (0) / Fall (1) Arrival Time (AT), 2D NLDM Slew propagation,
-    // and unate-aware Startpoint tracking (matches PrimeTime timing_sense semantics).
+    // --- Case analysis (set_case_analysis) constant propagation ---
+    std::unordered_map<BitKey, uint8_t, BitKeyHash> case_const;
+    if (sdc && !sdc->case_analysis.empty()) {
+        for (const auto& w : mod.wires) {
+            for (uint32_t b = 0; b < w.width; ++b) {
+                BitKey raw_bk{w.id, b};
+                std::string bnm = bit_name(mod, raw_bk);
+                if (auto it = sdc->case_analysis.find(bnm); it != sdc->case_analysis.end()) {
+                    case_const[resolve(raw_bk)] = it->second;
+                } else if (auto it2 = sdc->case_analysis.find(w.name); it2 != sdc->case_analysis.end()) {
+                    case_const[resolve(raw_bk)] = it2->second;
+                }
+            }
+        }
+        // Also match explicit cell/pin targets (e.g. u_mux/Z or u_reg/Q).
+        for (size_t i = 0; i < mod.cells.size(); ++i) {
+            const Cell& c = mod.cells[i];
+            for (const auto& [pname, sig] : c.ports) {
+                std::string cp = c.name + "/" + pname;
+                if (auto it = sdc->case_analysis.find(cp); it != sdc->case_analysis.end()) {
+                    for (const auto& sb : sig.to_bits()) {
+                        if (sb.is_wire()) case_const[resolve(BitKey{*sb.wire, sb.offset})] = it->second;
+                    }
+                }
+            }
+        }
+        // Propagate constants forward through combinational gates via exact Liberty BoolExpr evaluation.
+        for (CellId cid : topo) {
+            const Cell& c = mod.cells[cid];
+            const LibertyCell* lc = lcells[cid];
+            std::map<std::string, uint8_t> known_in;
+            std::vector<std::string> unk_in;
+            for (const auto& pin : lc->pins) {
+                if (pin.direction != PinDir::Input) continue;
+                auto pit = c.ports.find(pin.name);
+                if (pit == c.ports.end() || pit->second.empty()) continue;
+                SigBit sb = pit->second.bit(0);
+                if (sb.is_const()) {
+                    known_in[pin.name] = (sb.constant == Bit::One) ? 1 : 0;
+                } else if (sb.is_wire()) {
+                    BitKey bk = resolve(BitKey{*sb.wire, sb.offset});
+                    if (auto cit = case_const.find(bk); cit != case_const.end()) {
+                        known_in[pin.name] = cit->second;
+                    } else {
+                        unk_in.push_back(pin.name);
+                    }
+                }
+            }
+            if (known_in.empty() || unk_in.size() > 4) continue;
+            for (const auto* outp : lc->output_pins()) {
+                if (!outp->function.has_value()) continue;
+                auto opit = c.ports.find(outp->name);
+                if (opit == c.ports.end() || opit->second.empty() || !opit->second.bit(0).is_wire()) continue;
+                bool seen0 = false, seen1 = false;
+                const uint32_t combos = 1u << unk_in.size();
+                std::map<std::string, bool> env;
+                for (const auto& [k, v] : known_in) env[k] = (v != 0);
+                for (uint32_t m = 0; m < combos; ++m) {
+                    for (size_t ui = 0; ui < unk_in.size(); ++ui) env[unk_in[ui]] = ((m >> ui) & 1u) != 0;
+                    if (outp->function->eval(env)) seen1 = true;
+                    else seen0 = true;
+                    if (seen0 && seen1) break;
+                }
+                if (seen0 != seen1) {
+                    SigBit ob = opit->second.bit(0);
+                    case_const[resolve(BitKey{*ob.wire, ob.offset})] = seen1 ? 1 : 0;
+                }
+            }
+        }
+        rep.case_constant_nets = static_cast<uint32_t>(case_const.size());
+    }
+
+    auto is_arc_pruned = [&](CellId cid, const std::string& in_pin, const LibertyPin* outp) -> bool {
+        const Cell& c = mod.cells[cid];
+        const LibertyCell* lc = lcells[cid];
+        if (sdc && !sdc->disable_timings.empty() &&
+            sdc->is_arc_disabled(c.name, in_pin, outp->name)) {
+            rep.disabled_arc_count++;
+            return true;
+        }
+        if (case_const.empty()) return false;
+        auto ipit = c.ports.find(in_pin);
+        if (ipit != c.ports.end() && !ipit->second.empty() && ipit->second.bit(0).is_wire()) {
+            SigBit sb = ipit->second.bit(0);
+            if (case_const.contains(resolve(BitKey{*sb.wire, sb.offset}))) return true;
+        }
+        // Check if known case_analysis inputs block sensitivity of outp wrt in_pin (e.g. MUX select).
+        if (!outp->function.has_value()) return false;
+        std::map<std::string, uint8_t> known_in;
+        std::vector<std::string> unk_other;
+        for (const auto& pin : lc->pins) {
+            if (pin.direction != PinDir::Input || pin.name == in_pin) continue;
+            auto pit = c.ports.find(pin.name);
+            if (pit == c.ports.end() || pit->second.empty()) continue;
+            SigBit sb = pit->second.bit(0);
+            if (sb.is_const()) {
+                known_in[pin.name] = (sb.constant == Bit::One) ? 1 : 0;
+            } else if (sb.is_wire()) {
+                BitKey bk = resolve(BitKey{*sb.wire, sb.offset});
+                if (auto cit = case_const.find(bk); cit != case_const.end()) {
+                    known_in[pin.name] = cit->second;
+                } else {
+                    unk_other.push_back(pin.name);
+                }
+            }
+        }
+        if (known_in.empty() || unk_other.size() > 4) return false;
+        const uint32_t combos = 1u << unk_other.size();
+        std::map<std::string, bool> env;
+        for (const auto& [k, v] : known_in) env[k] = (v != 0);
+        for (uint32_t m = 0; m < combos; ++m) {
+            for (size_t ui = 0; ui < unk_other.size(); ++ui) env[unk_other[ui]] = ((m >> ui) & 1u) != 0;
+            env[in_pin] = false;
+            bool v0 = outp->function->eval(env);
+            env[in_pin] = true;
+            bool v1 = outp->function->eval(env);
+            if (v0 != v1) return false; // sensitive!
+        }
+        return true; // completely insensitive under case_analysis
+    };
+
+    // --- Multi-clock domain resolution ---
+    std::vector<std::string> clock_names;
+    std::unordered_map<std::string, int> clock_name_to_idx;
+    if (sdc && !sdc->clocks.empty()) {
+        for (const auto& cd : sdc->clocks) {
+            clock_name_to_idx[cd.name] = static_cast<int>(clock_names.size());
+            clock_names.push_back(cd.name);
+        }
+    } else {
+        clock_name_to_idx[primary_clk] = 0;
+        clock_names.push_back(primary_clk);
+    }
+    rep.num_clocks = static_cast<uint32_t>(clock_names.size());
+
+    // Map clock net bits -> clock index (propagated through buffers/inverters/ICGs).
+    std::unordered_map<BitKey, int, BitKeyHash> bit_clock_idx;
+    if (sdc && sdc->clocks.size() > 1) {
+        for (size_t ci_idx = 0; ci_idx < sdc->clocks.size(); ++ci_idx) {
+            const auto& cd = sdc->clocks[ci_idx];
+            for (const auto& pn : cd.port_names) {
+                for (const auto& w : mod.wires) {
+                    if (w.name == pn || sdc_glob_match(pn, w.name)) {
+                        for (uint32_t b = 0; b < w.width; ++b) {
+                            bit_clock_idx[resolve(BitKey{w.id, b})] = static_cast<int>(ci_idx);
+                        }
+                    }
+                }
+            }
+            if (cd.is_generated && !cd.source_pin.empty()) {
+                for (size_t i = 0; i < mod.cells.size(); ++i) {
+                    const Cell& c = mod.cells[i];
+                    for (const auto& [pname, sig] : c.ports) {
+                        std::string cp = c.name + "/" + pname;
+                        if (cp == cd.source_pin || c.name == cd.source_pin) {
+                            for (const auto& sb : sig.to_bits()) {
+                                if (sb.is_wire()) bit_clock_idx[resolve(BitKey{*sb.wire, sb.offset})] = static_cast<int>(ci_idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Propagate clock tags through clock buffers/inverters (topo) and ICGs.
+        for (int pass = 0; pass < 2; ++pass) {
+            for (CellId cid : topo) {
+                const Cell& c = mod.cells[cid];
+                const LibertyCell* lc = lcells[cid];
+                int found_clk = -1;
+                for (const auto& pin : lc->pins) {
+                    if (pin.direction != PinDir::Input) continue;
+                    auto pit = c.ports.find(pin.name);
+                    if (pit == c.ports.end() || pit->second.empty() || !pit->second.bit(0).is_wire()) continue;
+                    SigBit sb = pit->second.bit(0);
+                    if (auto it = bit_clock_idx.find(resolve(BitKey{*sb.wire, sb.offset})); it != bit_clock_idx.end()) {
+                        found_clk = it->second;
+                        break;
+                    }
+                }
+                if (found_clk >= 0) {
+                    for (const auto* outp : lc->output_pins()) {
+                        auto opit = c.ports.find(outp->name);
+                        if (opit != c.ports.end() && !opit->second.empty() && opit->second.bit(0).is_wire()) {
+                            SigBit ob = opit->second.bit(0);
+                            BitKey obk = resolve(BitKey{*ob.wire, ob.offset});
+                            if (!bit_clock_idx.contains(obk)) bit_clock_idx[obk] = found_clk;
+                        }
+                    }
+                }
+            }
+            for (size_t i = 0; i < mod.cells.size(); ++i) {
+                const LibertyCell* lc = lcells[i];
+                if (!lc || !lc->is_clock_gate || !lc->icg.has_value()) continue;
+                auto cpit = mod.cells[i].ports.find(lc->icg->clk_pin);
+                auto opit = mod.cells[i].ports.find(lc->icg->out_pin);
+                if (cpit == mod.cells[i].ports.end() || opit == mod.cells[i].ports.end() ||
+                    cpit->second.empty() || opit->second.empty()) continue;
+                SigBit cb = cpit->second.bit(0), ob = opit->second.bit(0);
+                if (cb.is_wire() && ob.is_wire()) {
+                    if (auto it = bit_clock_idx.find(resolve(BitKey{*cb.wire, cb.offset})); it != bit_clock_idx.end()) {
+                        bit_clock_idx[resolve(BitKey{*ob.wire, ob.offset})] = it->second;
+                    }
+                }
+            }
+        }
+    }
+
+    std::vector<int> cell_clock_idx(mod.cells.size(), 0);
+    if (clock_names.size() > 1) {
+        for (size_t i = 0; i < mod.cells.size(); ++i) {
+            const LibertyCell* lc = lcells[i];
+            if (!lc) continue;
+            std::string clk_pin;
+            if (lc->is_clock_gate && lc->icg.has_value()) clk_pin = lc->icg->clk_pin;
+            else if (lc->is_sequential && lc->ff.has_value()) clk_pin = lc->ff->clocked_on;
+            else if (mod.cells[i].kind == CellKind::Instance) {
+                for (const auto& p : lc->pins) {
+                    if (p.is_clock) { clk_pin = p.name; break; }
+                }
+            }
+            if (clk_pin.empty()) continue;
+            auto pit = mod.cells[i].ports.find(clk_pin);
+            if (pit != mod.cells[i].ports.end() && !pit->second.empty() && pit->second.bit(0).is_wire()) {
+                SigBit cb = pit->second.bit(0);
+                if (auto it = bit_clock_idx.find(resolve(BitKey{*cb.wire, cb.offset})); it != bit_clock_idx.end()) {
+                    cell_clock_idx[i] = it->second;
+                }
+            }
+        }
+    }
+
+    // Forward pass: Separate Rise (0) / Fall (1) Max & Min Arrival Time (AT), 2D NLDM Slew propagation,
+    // and multi-domain tag tracking (per clock domain + from-reg vs from-port).
     using Rf2 = std::array<double, 2>;
     struct PredInfo {
         bool has_pred = false;
@@ -540,24 +816,45 @@ StaReport analyze(const ir::Module& mod,
         double wire_delay = 0.0;
         double wire_cap = 0.0;
     };
-    // Dual-tag launch propagation so faster reg2reg paths are never shadowed by slower
-    // in2reg paths at shared muxes/cones (matches Synopsys DC / PrimeTime multi-tag STA):
-    //   kTagReg  (0) = launched from sequential cell / macro (feeds reg2reg, reg2out)
-    //   kTagPort (1) = launched from primary input port      (feeds in2reg,  in2out)
-    constexpr int8_t kTagReg  = 0;
-    constexpr int8_t kTagPort = 1;
-    struct TagState {
-        Rf2 at  = {-1.0, -1.0}; // < 0 means this launch domain has not reached this net
+    // Multi-tag launch propagation:
+    //   tag_id = clock_idx * 2 + (is_port ? 1 : 0)
+    // Every net stores only the active TagSlots reaching it (typically 1-2 per net).
+    struct TagSlot {
+        int tag_id = 0; // clock_idx * 2 + (is_port ? 1 : 0)
+        Rf2 at  = {-1.0, -1.0};
         Rf2 ind = {0.0, 0.0};
         std::array<std::string, 2> sp;
         std::array<PredInfo, 2> pred;
     };
+    auto find_or_add_slot = [](std::vector<TagSlot>& vec, int tag_id) -> TagSlot& {
+        for (auto& s : vec) {
+            if (s.tag_id == tag_id) return s;
+        }
+        vec.push_back(TagSlot{});
+        vec.back().tag_id = tag_id;
+        return vec.back();
+    };
+    auto find_slot_const = [](const std::vector<TagSlot>& vec, int tag_id) -> const TagSlot* {
+        for (const auto& s : vec) {
+            if (s.tag_id == tag_id) return &s;
+        }
+        return nullptr;
+    };
+
     std::unordered_map<BitKey, Rf2, BitKeyHash> arrival;
     std::unordered_map<BitKey, Rf2, BitKeyHash> slew;
     std::unordered_map<BitKey, std::array<PredInfo, 2>, BitKeyHash> pred;
     std::unordered_map<BitKey, std::array<std::string, 2>, BitKeyHash> startpoint;
     std::unordered_map<BitKey, Rf2, BitKeyHash> start_in_delay;
-    std::unordered_map<BitKey, std::array<TagState, 2>, BitKeyHash> tag_state;
+    std::unordered_map<BitKey, std::vector<TagSlot>, BitKeyHash> tag_slots;
+
+    // Early (min-delay / hold) forward state
+    std::unordered_map<BitKey, Rf2, BitKeyHash> min_arrival;
+    std::unordered_map<BitKey, Rf2, BitKeyHash> min_slew;
+    std::unordered_map<BitKey, std::array<PredInfo, 2>, BitKeyHash> min_pred;
+    std::unordered_map<BitKey, std::array<std::string, 2>, BitKeyHash> min_sp;
+    std::unordered_map<BitKey, Rf2, BitKeyHash> min_ind;
+    std::unordered_map<BitKey, std::array<int, 2>, BitKeyHash> min_tag_id;
 
     auto valid_in_rf = [](TimingSense sense, int out_rf, int in_rf) -> bool {
         if (sense == TimingSense::PositiveUnate) return in_rf == out_rf;
@@ -570,10 +867,22 @@ StaReport analyze(const ir::Module& mod,
             const bool is_clk = sdc && sdc->is_clock_port(w.name);
             for (uint32_t b = 0; b < w.width; ++b) {
                 BitKey bk{w.id, b};
+                BitKey rbk = resolve(bk);
+                if (case_const.contains(rbk)) continue; // forced constant by set_case_analysis
                 std::string pname = bit_name(mod, bk);
+                int pclk_idx = 0;
+                if (sdc && !is_clk) {
+                    std::string pclk = sdc->port_clock(pname);
+                    if (auto cit = clock_name_to_idx.find(pclk); cit != clock_name_to_idx.end()) {
+                        pclk_idx = cit->second;
+                    }
+                }
                 double in_del = is_clk ? 0.0
                                        : (sdc ? sdc->input_delay_max(pname, cfg.input_delay_ns)
                                               : cfg.input_delay_ns);
+                double in_del_min = is_clk ? 0.0
+                                           : (sdc ? sdc->input_delay_min(pname, cfg.input_delay_ns)
+                                                  : cfg.input_delay_ns);
                 double in_sl  = is_clk ? eff_clk_slew
                                        : (sdc ? sdc->input_slew(pname, cfg.input_slew_ns)
                                               : cfg.input_slew_ns);
@@ -584,10 +893,17 @@ StaReport analyze(const ir::Module& mod,
                 startpoint[bk]     = {pname, pname};
                 start_in_delay[bk] = {in_del, in_del};
                 if (!is_clk) {
-                    auto& ts = tag_state[bk][kTagPort];
+                    const int tid = pclk_idx * 2 + 1;
+                    auto& ts = find_or_add_slot(tag_slots[bk], tid);
                     ts.at  = {in_del, in_del};
                     ts.ind = {in_del, in_del};
                     ts.sp  = {pname, pname};
+
+                    min_arrival[bk] = {in_del_min, in_del_min};
+                    min_slew[bk]    = {in_sl, in_sl};
+                    min_sp[bk]      = {pname, pname};
+                    min_ind[bk]     = {in_del_min, in_del_min};
+                    min_tag_id[bk]  = {tid, tid};
                 }
             }
         }
@@ -595,6 +911,10 @@ StaReport analyze(const ir::Module& mod,
     for (size_t i = 0; i < mod.cells.size(); ++i) {
         const LibertyCell* lc = lcells[i];
         if (!lc) continue;
+        const int cclk = cell_clock_idx[i];
+        const int reg_tid = cclk * 2;
+        const double clk_sl_i = sdc ? sdc->effective_clock_slew(cfg.clock_slew_ns, clock_names[cclk])
+                                    : eff_clk_slew;
         if (mod.cells[i].kind == CellKind::Instance) {
             for (const auto& pin : lc->pins) {
                 if (pin.direction != PinDir::Output) continue;
@@ -603,16 +923,24 @@ StaReport analyze(const ir::Module& mod,
                 for (const auto& qb : pit->second.to_bits()) {
                     if (!qb.is_wire()) continue;
                     BitKey bk = resolve(BitKey{*qb.wire, qb.offset});
+                    if (case_const.contains(bk)) continue;
                     double cap = load_cap[bk];
                     Rf2 tcq = {0.0, 0.0};
-                    Rf2 qsl = {eff_clk_slew, eff_clk_slew};
+                    Rf2 tcq_min = {std::numeric_limits<double>::infinity(),
+                                   std::numeric_limits<double>::infinity()};
+                    Rf2 qsl = {clk_sl_i, clk_sl_i};
                     for (const auto& arc : pin.timing_arcs) {
                         if (arc.timing_type == "rising_edge" || arc.timing_type == "falling_edge") {
                             for (int rf = 0; rf < 2; ++rf) {
-                                tcq[rf] = std::max(tcq[rf], arc.delay(rf, cap, eff_clk_slew));
-                                qsl[rf] = std::max(qsl[rf], arc.transition(rf, cap, eff_clk_slew));
+                                double d = arc.delay(rf, cap, clk_sl_i);
+                                tcq[rf]     = std::max(tcq[rf], d);
+                                tcq_min[rf] = std::min(tcq_min[rf], d);
+                                qsl[rf]     = std::max(qsl[rf], arc.transition(rf, cap, clk_sl_i));
                             }
                         }
+                    }
+                    for (int rf = 0; rf < 2; ++rf) {
+                        if (!std::isfinite(tcq_min[rf])) tcq_min[rf] = tcq[rf];
                     }
                     double wc = get_wire_cap(bk);
                     arrival[bk]        = tcq;
@@ -624,19 +952,28 @@ StaReport analyze(const ir::Module& mod,
                         PredInfo{false, static_cast<CellId>(i), bk, 1, tcq[1], cap, qsl[1], 0.0, wc},
                     };
                     {
-                        auto& ts = tag_state[bk][kTagReg];
+                        auto& ts = find_or_add_slot(tag_slots[bk], reg_tid);
                         ts.at   = tcq;
                         ts.ind  = {0.0, 0.0};
                         ts.sp   = {mod.cells[i].name, mod.cells[i].name};
                         ts.pred = pred[bk];
                     }
+                    min_arrival[bk] = tcq_min;
+                    min_slew[bk]    = qsl;
+                    min_sp[bk]      = {mod.cells[i].name, mod.cells[i].name};
+                    min_ind[bk]     = {0.0, 0.0};
+                    min_tag_id[bk]  = {reg_tid, reg_tid};
+                    min_pred[bk]    = {
+                        PredInfo{false, static_cast<CellId>(i), bk, 0, tcq_min[0], cap, qsl[0], 0.0, wc},
+                        PredInfo{false, static_cast<CellId>(i), bk, 1, tcq_min[1], cap, qsl[1], 0.0, wc},
+                    };
                     double max_tcq = std::max(tcq[0], tcq[1]);
                     double max_qsl = std::max(qsl[0], qsl[1]);
                     rep.cell_arrival[i] = std::max(rep.cell_arrival[i], max_tcq);
                     rep.cell_delay[i]   = std::max(rep.cell_delay[i], max_tcq);
                     rep.cell_load[i]    = std::max(rep.cell_load[i], cap);
                     rep.cell_slew[i]    = std::max(rep.cell_slew[i], max_qsl);
-                    rep.cell_in_slew[i] = eff_clk_slew;
+                    rep.cell_in_slew[i] = clk_sl_i;
                 }
             }
             continue;
@@ -650,30 +987,35 @@ StaReport analyze(const ir::Module& mod,
             SigBit qb = pit->second.bit(0);
             if (!qb.is_wire()) continue;
             BitKey bk = resolve(BitKey{*qb.wire, qb.offset});
+            if (case_const.contains(bk)) continue;
             double cap = load_cap[bk];
             double wc  = get_wire_cap(bk);
-            auto pin_tcq_rf = [&](int rf) -> double {
-                double worst = 0.0;
+            auto pin_tcq_rf = [&](int rf, bool take_min) -> double {
+                double best = take_min ? std::numeric_limits<double>::infinity() : 0.0;
+                bool found = false;
                 for (const auto& arc : outp->timing_arcs) {
                     if (arc.timing_type == "rising_edge" || arc.timing_type == "falling_edge" ||
                         arc.timing_type.empty()) {
-                        worst = std::max(worst, arc.delay(rf, cap, eff_clk_slew));
+                        double d = arc.delay(rf, cap, clk_sl_i);
+                        best = take_min ? std::min(best, d) : std::max(best, d);
+                        found = true;
                     }
                 }
-                return worst > 0.0 ? worst : lc->clk_to_q_delay_rf(rf, cap, eff_clk_slew);
+                return found ? best : lc->clk_to_q_delay_rf(rf, cap, clk_sl_i);
             };
             auto pin_qsl_rf = [&](int rf) -> double {
                 double worst = 0.0;
                 for (const auto& arc : outp->timing_arcs) {
                     if (arc.timing_type == "rising_edge" || arc.timing_type == "falling_edge" ||
                         arc.timing_type.empty()) {
-                        worst = std::max(worst, arc.transition(rf, cap, eff_clk_slew));
+                        worst = std::max(worst, arc.transition(rf, cap, clk_sl_i));
                     }
                 }
-                return worst > 0.0 ? worst : lc->clk_to_q_slew_rf(rf, cap, eff_clk_slew);
+                return worst > 0.0 ? worst : lc->clk_to_q_slew_rf(rf, cap, clk_sl_i);
             };
-            Rf2 tcq = {pin_tcq_rf(0), pin_tcq_rf(1)};
-            Rf2 qsl = {pin_qsl_rf(0), pin_qsl_rf(1)};
+            Rf2 tcq     = {pin_tcq_rf(0, false), pin_tcq_rf(1, false)};
+            Rf2 tcq_min = {pin_tcq_rf(0, true),  pin_tcq_rf(1, true)};
+            Rf2 qsl     = {pin_qsl_rf(0),        pin_qsl_rf(1)};
             arrival[bk]        = tcq;
             slew[bk]           = qsl;
             startpoint[bk]     = {mod.cells[i].name, mod.cells[i].name};
@@ -683,17 +1025,26 @@ StaReport analyze(const ir::Module& mod,
                 PredInfo{false, static_cast<CellId>(i), bk, 1, tcq[1], cap, qsl[1], 0.0, wc},
             };
             {
-                auto& ts = tag_state[bk][kTagReg];
+                auto& ts = find_or_add_slot(tag_slots[bk], reg_tid);
                 ts.at   = tcq;
                 ts.ind  = {0.0, 0.0};
                 ts.sp   = {mod.cells[i].name, mod.cells[i].name};
                 ts.pred = pred[bk];
             }
+            min_arrival[bk] = tcq_min;
+            min_slew[bk]    = qsl;
+            min_sp[bk]      = {mod.cells[i].name, mod.cells[i].name};
+            min_ind[bk]     = {0.0, 0.0};
+            min_tag_id[bk]  = {reg_tid, reg_tid};
+            min_pred[bk]    = {
+                PredInfo{false, static_cast<CellId>(i), bk, 0, tcq_min[0], cap, qsl[0], 0.0, wc},
+                PredInfo{false, static_cast<CellId>(i), bk, 1, tcq_min[1], cap, qsl[1], 0.0, wc},
+            };
             rep.cell_arrival[i] = std::max(rep.cell_arrival[i], std::max(tcq[0], tcq[1]));
             rep.cell_delay[i]   = std::max(rep.cell_delay[i],   std::max(tcq[0], tcq[1]));
             rep.cell_load[i]    = std::max(rep.cell_load[i],    cap);
             rep.cell_slew[i]    = std::max(rep.cell_slew[i],    std::max(qsl[0], qsl[1]));
-            rep.cell_in_slew[i] = eff_clk_slew;
+            rep.cell_in_slew[i] = clk_sl_i;
         }
     }
 
@@ -706,6 +1057,7 @@ StaReport analyze(const ir::Module& mod,
             SigBit ob = opit->second.bit(0);
             if (!ob.is_wire()) continue;
             BitKey obk = resolve(BitKey{*ob.wire, ob.offset});
+            if (case_const.contains(obk)) continue; // output forced constant by set_case_analysis
             double cap = load_cap[obk];
             double wc  = get_wire_cap(obk);
 
@@ -718,29 +1070,53 @@ StaReport analyze(const ir::Module& mod,
             std::array<std::string, 2> best_sp;
             std::array<std::string, 2> best_in_pin;
             Rf2 best_ind = {0.0, 0.0};
-            std::array<TagState, 2> best_tag;
-            for (int t = 0; t < 2; ++t) {
-                best_tag[t].pred[0].cell = cid; best_tag[t].pred[0].load_pf = cap; best_tag[t].pred[0].wire_cap = wc;
-                best_tag[t].pred[1].cell = cid; best_tag[t].pred[1].load_pf = cap; best_tag[t].pred[1].wire_cap = wc;
-            }
+            std::vector<TagSlot> best_tags;
+
+            // Early / min-delay state for hold checking
+            Rf2 early_at = {std::numeric_limits<double>::infinity(),
+                            std::numeric_limits<double>::infinity()};
+            Rf2 early_sl = {std::numeric_limits<double>::infinity(),
+                            std::numeric_limits<double>::infinity()};
+            std::array<PredInfo, 2> early_pred;
+            early_pred[0].cell = cid; early_pred[0].load_pf = cap; early_pred[0].wire_cap = wc;
+            early_pred[1].cell = cid; early_pred[1].load_pf = cap; early_pred[1].wire_cap = wc;
+            std::array<std::string, 2> early_sp;
+            Rf2 early_ind = {0.0, 0.0};
+            std::array<int, 2> early_tid = {-1, -1};
 
             auto relax_arc = [&](const std::string& in_pin_name, const SigBit& ib,
                                  double in_pin_cap, TimingSense sense,
                                  const TimingArc* arc, double fallback_d) {
+                if (is_arc_pruned(cid, in_pin_name, outp)) return;
                 Rf2 in_at = {0.0, 0.0};
                 Rf2 in_sl = {cfg.input_slew_ns, cfg.input_slew_ns};
                 BitKey ibk{};
                 double wd_in = 0.0;
                 bool has_in_wire = ib.is_wire();
-                const std::array<TagState, 2>* in_tags = nullptr;
+                const std::vector<TagSlot>* in_tvec = nullptr;
+                const Rf2* in_min_at_ptr = nullptr;
+                const Rf2* in_min_sl_ptr = nullptr;
+                const std::array<std::string, 2>* in_min_sp_ptr = nullptr;
+                const Rf2* in_min_ind_ptr = nullptr;
+                const std::array<int, 2>* in_min_tid_ptr = nullptr;
                 if (has_in_wire) {
                     ibk = resolve(BitKey{*ib.wire, ib.offset});
                     if (auto ait = arrival.find(ibk); ait != arrival.end()) in_at = ait->second;
                     if (auto sit = slew.find(ibk); sit != slew.end()) in_sl = sit->second;
-                    if (auto tit = tag_state.find(ibk); tit != tag_state.end()) in_tags = &tit->second;
+                    if (auto tit = tag_slots.find(ibk); tit != tag_slots.end()) in_tvec = &tit->second;
+                    if (auto mit = min_arrival.find(ibk); mit != min_arrival.end()) {
+                        in_min_at_ptr = &mit->second;
+                        if (auto msit = min_slew.find(ibk); msit != min_slew.end()) in_min_sl_ptr = &msit->second;
+                        if (auto mspit = min_sp.find(ibk); mspit != min_sp.end()) in_min_sp_ptr = &mspit->second;
+                        if (auto midit = min_ind.find(ibk); midit != min_ind.end()) in_min_ind_ptr = &midit->second;
+                        if (auto mtit = min_tag_id.find(ibk); mtit != min_tag_id.end()) in_min_tid_ptr = &mtit->second;
+                    }
                     wd_in = get_sink_wire_delay(ibk, in_pin_cap);
                 }
                 const Rf2 pin_sl = {degrade_slew(in_sl[0], wd_in), degrade_slew(in_sl[1], wd_in)};
+                const Rf2 min_pin_sl = in_min_sl_ptr
+                    ? Rf2{degrade_slew((*in_min_sl_ptr)[0], wd_in), degrade_slew((*in_min_sl_ptr)[1], wd_in)}
+                    : pin_sl;
                 worst_in_sl = std::max(worst_in_sl, std::max(pin_sl[0], pin_sl[1]));
 
                 for (int out_rf = 0; out_rf < 2; ++out_rf) {
@@ -772,22 +1148,46 @@ StaReport analyze(const ir::Module& mod,
                                 }
                             }
                         }
-                        // Independent dual-tag relaxation (kTagReg and kTagPort).
-                        if (in_tags) {
-                            for (int t = 0; t < 2; ++t) {
-                                const double tat = (*in_tags)[t].at[in_rf];
+                        // Independent multi-clock / dual-tag relaxation.
+                        if (in_tvec) {
+                            for (const auto& islot : *in_tvec) {
+                                const double tat = islot.at[in_rf];
                                 if (tat < 0.0) continue;
-                                if (tat + d > best_tag[t].at[out_rf]) {
-                                    best_tag[t].at[out_rf]               = tat + d;
-                                    best_tag[t].ind[out_rf]              = (*in_tags)[t].ind[in_rf];
-                                    best_tag[t].sp[out_rf]               = (*in_tags)[t].sp[in_rf];
-                                    best_tag[t].pred[out_rf].has_pred    = true;
-                                    best_tag[t].pred[out_rf].in_bit      = ibk;
-                                    best_tag[t].pred[out_rf].in_rf       = static_cast<uint8_t>(in_rf);
-                                    best_tag[t].pred[out_rf].stage_delay = d;
-                                    best_tag[t].pred[out_rf].wire_delay  = wd_in;
-                                    best_tag[t].pred[out_rf].out_slew    = sl;
+                                auto& dslot = find_or_add_slot(best_tags, islot.tag_id);
+                                if (tat + d > dslot.at[out_rf]) {
+                                    dslot.at[out_rf]               = tat + d;
+                                    dslot.ind[out_rf]              = islot.ind[in_rf];
+                                    dslot.sp[out_rf]               = islot.sp[in_rf];
+                                    dslot.pred[out_rf].cell        = cid;
+                                    dslot.pred[out_rf].load_pf     = cap;
+                                    dslot.pred[out_rf].wire_cap    = wc;
+                                    dslot.pred[out_rf].has_pred    = true;
+                                    dslot.pred[out_rf].in_bit      = ibk;
+                                    dslot.pred[out_rf].in_rf       = static_cast<uint8_t>(in_rf);
+                                    dslot.pred[out_rf].stage_delay = d;
+                                    dslot.pred[out_rf].wire_delay  = wd_in;
+                                    dslot.pred[out_rf].out_slew    = sl;
                                 }
+                            }
+                        }
+                        // Early / min-delay relaxation for hold checking.
+                        if (in_min_at_ptr && std::isfinite((*in_min_at_ptr)[in_rf])) {
+                            const double cell_d_min = arc ? arc->delay(out_rf, cap, min_pin_sl[in_rf]) : fallback_d;
+                            const double d_min      = wd_in + cell_d_min;
+                            const double sl_min     = arc ? arc->transition(out_rf, cap, min_pin_sl[in_rf])
+                                                          : std::max(0.015, 0.8 * fallback_d);
+                            early_sl[out_rf] = std::min(early_sl[out_rf], sl_min);
+                            if ((*in_min_at_ptr)[in_rf] + d_min < early_at[out_rf]) {
+                                early_at[out_rf]               = (*in_min_at_ptr)[in_rf] + d_min;
+                                early_pred[out_rf].has_pred    = has_in_wire;
+                                early_pred[out_rf].in_bit      = ibk;
+                                early_pred[out_rf].in_rf       = static_cast<uint8_t>(in_rf);
+                                early_pred[out_rf].stage_delay = d_min;
+                                early_pred[out_rf].wire_delay  = wd_in;
+                                early_pred[out_rf].out_slew    = sl_min;
+                                if (in_min_sp_ptr)  early_sp[out_rf]  = (*in_min_sp_ptr)[in_rf];
+                                if (in_min_ind_ptr) early_ind[out_rf] = (*in_min_ind_ptr)[in_rf];
+                                if (in_min_tid_ptr) early_tid[out_rf] = (*in_min_tid_ptr)[in_rf];
                             }
                         }
                     }
@@ -816,15 +1216,23 @@ StaReport analyze(const ir::Module& mod,
             for (int rf = 0; rf < 2; ++rf) {
                 if (best_at[rf] < 0.0) best_at[rf] = 0.0;
                 if (worst_sl[rf] <= 0.0) worst_sl[rf] = cfg.input_slew_ns;
+                if (!std::isfinite(early_sl[rf]) || early_sl[rf] <= 0.0) early_sl[rf] = cfg.input_slew_ns;
             }
             arrival[obk]        = best_at;
             slew[obk]           = worst_sl;
             pred[obk]           = best_pred;
             startpoint[obk]     = std::move(best_sp);
             start_in_delay[obk] = best_ind;
-            if (best_tag[0].at[0] >= 0.0 || best_tag[0].at[1] >= 0.0 ||
-                best_tag[1].at[0] >= 0.0 || best_tag[1].at[1] >= 0.0) {
-                tag_state[obk] = std::move(best_tag);
+            if (!best_tags.empty()) {
+                tag_slots[obk] = std::move(best_tags);
+            }
+            if (std::isfinite(early_at[0]) || std::isfinite(early_at[1])) {
+                min_arrival[obk] = early_at;
+                min_slew[obk]    = early_sl;
+                min_pred[obk]    = early_pred;
+                min_sp[obk]      = std::move(early_sp);
+                min_ind[obk]     = early_ind;
+                min_tag_id[obk]  = early_tid;
             }
 
             const int crit_rf = (best_at[1] > best_at[0]) ? 1 : 0;
@@ -859,6 +1267,7 @@ StaReport analyze(const ir::Module& mod,
         double in_delay_ns    = 0.0;
         double required_ns    = 0.0;
         double setup_ns       = 0.0;
+        double hold_ns        = 0.0;
         double out_delay_ns   = 0.0;
         double end_wire_ns    = 0.0; // wire RC delay from last driver to endpoint pin/port
         double eff_period_ns  = 0.0;
@@ -867,13 +1276,17 @@ StaReport analyze(const ir::Module& mod,
         bool is_port          = false;
         CellId seq_cell       = kInvalidId;
         bool start_is_port    = false;
-        int8_t launch_tag     = -1;  // -1 = untagged fallback, 0 = kTagReg, 1 = kTagPort
+        bool is_hold          = false;
+        int launch_tag        = -1;  // -1 = untagged fallback, else clock_idx*2 + (is_port?1:0)
+        int launch_clk_idx    = 0;
+        int capture_clk_idx   = 0;
         std::string path_group;
         double group_weight   = 1.0;
         double crit_range_ns  = 0.0;
     };
-    std::vector<Endpoint> endpoints;       // 1 physical worst-slack entry per endpoint pin (global metrics)
-    std::vector<Endpoint> group_endpoints; // per-(endpoint, launch_tag) entries so reg2reg is never shadowed
+    std::vector<Endpoint> endpoints;       // 1 physical worst-slack setup entry per endpoint pin
+    std::vector<Endpoint> group_endpoints; // per-(endpoint, launch_tag) setup entries
+    std::vector<Endpoint> hold_endpoints;  // early/min-delay hold endpoints
     std::unordered_map<BitKey, Rf2, BitKeyHash> required;
 
     std::unordered_set<std::string> input_port_names;
@@ -902,35 +1315,49 @@ StaReport analyze(const ir::Module& mod,
                                 const std::string& ex_target,
                                 bool is_port,
                                 CellId seq_cell,
+                                int cap_clk_idx,
                                 double out_del,
+                                double out_del_min,
                                 double wd_ep,
-                                auto&& setup_fn) {
-        auto eval_domain = [&](int8_t tag, const Rf2& dom_at, const Rf2& dom_ind,
+                                auto&& setup_fn,
+                                auto&& hold_fn) {
+        if (case_const.contains(bk)) return; // forced constant endpoint
+        const std::string& cap_clk = clock_names[static_cast<size_t>(cap_clk_idx)];
+        const double cap_unc_setup = sdc ? sdc->effective_setup_uncertainty(cap_clk) : eff_unc;
+        const double cap_unc_hold  = sdc ? sdc->effective_hold_uncertainty(cap_clk)  : 0.0;
+        const double cap_period    = sdc ? sdc->effective_clock_period(cfg.clock_period_ns, cap_clk) : eff_period;
+        const double cap_lat       = sdc ? sdc->effective_clock_latency(cap_clk) : 0.0;
+
+        auto eval_domain = [&](int tag_id, int lclk_idx, bool s_is_port,
+                               const Rf2& dom_at, const Rf2& dom_ind,
                                const std::array<std::string, 2>& dom_sp,
                                Endpoint& out_ep) -> bool {
+            const std::string& lclk = clock_names[static_cast<size_t>(lclk_idx)];
+            if (sdc && sdc->are_clocks_exclusive(lclk, cap_clk)) return false;
             bool has = false;
             for (int rf = 0; rf < 2; ++rf) {
-                if (tag >= 0 && dom_at[rf] < 0.0) continue;
+                if (tag_id >= 0 && dom_at[rf] < 0.0) continue;
                 const std::string& sp = dom_sp[rf];
                 if (sdc && sdc->is_false_path(sp, ex_target)) continue;
                 const double setup = setup_fn(rf);
-                double per = eff_period;
+                double per = cap_period;
                 if (sdc) {
                     if (auto md = sdc->max_delay_override(sp, ex_target)) {
                         per = *md;
                     } else {
-                        per = eff_period * static_cast<double>(sdc->setup_multicycle(sp, ex_target));
+                        int mc = sdc->setup_multicycle(sp, ex_target);
+                        per = sdc->setup_capture_window(lclk, cap_clk, mc, cfg.clock_period_ns);
                     }
                 }
-                const double req = per - eff_unc - out_del - setup;
+                const double req = per - cap_unc_setup - out_del - setup;
                 tighten_req(bk, rf, req - wd_ep);
                 const double arr = (dom_at[rf] > 0.0 ? dom_at[rf] : 0.0) + wd_ep;
                 const double sl  = req - arr;
                 if (!has || sl < out_ep.slack_ns) {
                     has    = true;
                     out_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp, dom_ind[rf],
-                              req, setup, out_del, wd_ep, per, sl, arr, is_port, seq_cell,
-                              (tag == kTagPort), tag, {}, 1.0, 0.0};
+                              req, setup, 0.0, out_del, wd_ep, per, sl, arr, is_port, seq_cell,
+                              s_is_port, false, tag_id, lclk_idx, cap_clk_idx, {}, 1.0, 0.0};
                 }
             }
             return has;
@@ -938,12 +1365,13 @@ StaReport analyze(const ir::Module& mod,
 
         Endpoint worst_phys;
         bool has_phys = false;
-        auto tit = tag_state.find(bk);
-        if (tit != tag_state.end()) {
-            for (int8_t tag = 0; tag < 2; ++tag) {
+        auto tit = tag_slots.find(bk);
+        if (tit != tag_slots.end()) {
+            for (const auto& slot : tit->second) {
+                const int lclk_idx = slot.tag_id / 2;
+                const bool s_is_port = (slot.tag_id % 2) != 0;
                 Endpoint dom_ep;
-                if (eval_domain(tag, tit->second[tag].at, tit->second[tag].ind,
-                                tit->second[tag].sp, dom_ep)) {
+                if (eval_domain(slot.tag_id, lclk_idx, s_is_port, slot.at, slot.ind, slot.sp, dom_ep)) {
                     if (!has_phys || dom_ep.slack_ns < worst_phys.slack_ns) {
                         has_phys   = true;
                         worst_phys = dom_ep;
@@ -958,7 +1386,7 @@ StaReport analyze(const ir::Module& mod,
             std::array<std::string, 2> sp =
                 startpoint.contains(bk) ? startpoint[bk] : std::array<std::string, 2>{};
             Endpoint fb_ep;
-            if (eval_domain(-1, at, ind, sp, fb_ep)) {
+            if (eval_domain(-1, 0, false, at, ind, sp, fb_ep)) {
                 fb_ep.start_is_port =
                     !fb_ep.startpoint.empty() && input_port_names.contains(fb_ep.startpoint);
                 worst_phys = fb_ep;
@@ -967,6 +1395,47 @@ StaReport analyze(const ir::Module& mod,
             }
         }
         if (has_phys) endpoints.push_back(std::move(worst_phys));
+
+        // Hold (early / min-delay) check at this endpoint.
+        if (auto mit = min_arrival.find(bk); mit != min_arrival.end()) {
+            const Rf2& mat = mit->second;
+            const auto& msp = min_sp[bk];
+            const auto& mind = min_ind[bk];
+            const auto& mtid = min_tag_id[bk];
+            Endpoint best_hold;
+            bool has_hold = false;
+            for (int rf = 0; rf < 2; ++rf) {
+                if (!std::isfinite(mat[rf])) continue;
+                const int tid = mtid[rf];
+                const int lclk_idx = (tid >= 0) ? (tid / 2) : 0;
+                const bool s_is_port = (tid >= 0) ? ((tid % 2) != 0) : input_port_names.contains(msp[rf]);
+                const std::string& lclk = clock_names[static_cast<size_t>(lclk_idx)];
+                if (sdc && sdc->are_clocks_exclusive(lclk, cap_clk)) continue;
+                if (sdc && sdc->is_false_path(msp[rf], ex_target)) continue;
+
+                const double htime = hold_fn(rf);
+                const double launch_lat = sdc ? sdc->effective_clock_latency(lclk) : 0.0;
+                const double lat_diff = cap_lat - launch_lat;
+                double hreq = 0.0;
+                if (sdc && sdc->min_delay_override(msp[rf], ex_target).has_value()) {
+                    hreq = *sdc->min_delay_override(msp[rf], ex_target) + cap_unc_hold;
+                } else if (is_port) {
+                    hreq = -out_del_min + cap_unc_hold + lat_diff;
+                } else {
+                    const int hmc = sdc ? sdc->hold_multicycle(msp[rf], ex_target) : 0;
+                    hreq = htime + cap_unc_hold + lat_diff - static_cast<double>(hmc) * cap_period;
+                }
+                const double arr = mat[rf] + wd_ep;
+                const double hsl = arr - hreq; // positive => hold MET, negative => hold VIOLATED
+                if (!has_hold || hsl < best_hold.slack_ns) {
+                    has_hold = true;
+                    best_hold = {bk, static_cast<uint8_t>(rf), ep_name, msp[rf], mind[rf],
+                                 hreq, 0.0, htime, out_del_min, wd_ep, 0.0, hsl, arr, is_port, seq_cell,
+                                 s_is_port, true, tid, lclk_idx, cap_clk_idx, {}, 1.0, 0.0};
+                }
+            }
+            if (has_hold) hold_endpoints.push_back(std::move(best_hold));
+        }
     };
 
     for (const auto& w : mod.wires) {
@@ -975,18 +1444,29 @@ StaReport analyze(const ir::Module& mod,
             BitKey raw_bk{w.id, b};
             BitKey bk = resolve(raw_bk);
             std::string ep_name = bit_name(mod, raw_bk);
-            double out_del = sdc ? sdc->output_delay_max(ep_name, cfg.output_delay_ns) : cfg.output_delay_ns;
+            double out_del     = sdc ? sdc->output_delay_max(ep_name, cfg.output_delay_ns) : cfg.output_delay_ns;
+            double out_del_min = sdc ? sdc->output_delay_min(ep_name, cfg.output_delay_ns) : cfg.output_delay_ns;
             if (dff_q_bits.contains(bk) && !sdc && out_del == 0.0) continue;
             const double port_load = sdc ? sdc->output_load(ep_name, cfg.output_load_pf) : cfg.output_load_pf;
             const double wd_ep     = get_sink_wire_delay(bk, port_load);
-
-            collect_endpoint(bk, ep_name, ep_name, true, kInvalidId, out_del, wd_ep,
+            int pclk_idx = 0;
+            if (sdc) {
+                std::string pclk = sdc->port_clock(ep_name);
+                if (auto cit = clock_name_to_idx.find(pclk); cit != clock_name_to_idx.end()) {
+                    pclk_idx = cit->second;
+                }
+            }
+            collect_endpoint(bk, ep_name, ep_name, true, kInvalidId, pclk_idx, out_del, out_del_min, wd_ep,
+                             [](int) { return 0.0; },
                              [](int) { return 0.0; });
         }
     }
     for (size_t i = 0; i < mod.cells.size(); ++i) {
         const LibertyCell* lc = lcells[i];
         if (!lc) continue;
+        const int cclk = cell_clock_idx[i];
+        const double clk_sl_i = sdc ? sdc->effective_clock_slew(cfg.clock_slew_ns, clock_names[cclk])
+                                    : eff_clk_slew;
         if (mod.cells[i].kind == CellKind::Instance) {
             for (const auto& pin : lc->pins) {
                 if (pin.direction != PinDir::Input || pin.is_clock) continue;
@@ -1001,17 +1481,23 @@ StaReport analyze(const ir::Module& mod,
 
                     const double wd_ep = get_sink_wire_delay(bk, pin.capacitance);
                     Rf2 d_sl = slew.contains(bk) ? slew[bk] : Rf2{cfg.input_slew_ns, cfg.input_slew_ns};
+                    Rf2 m_sl = min_slew.contains(bk) ? min_slew[bk] : d_sl;
                     collect_endpoint(bk, ep_name, mod.cells[i].name, false, static_cast<CellId>(i),
-                                     0.0, wd_ep, [&](int rf) {
+                                     cclk, 0.0, 0.0, wd_ep,
+                                     [&](int rf) {
                                          const double ep_sl = degrade_slew(d_sl[rf], wd_ep);
                                          double setup = 0.0;
                                          for (const auto& arc : pin.timing_arcs) {
                                              if (arc.timing_type == "setup_rising" ||
                                                  arc.timing_type == "setup_falling") {
-                                                 setup = std::max(setup, arc.delay(rf, ep_sl, eff_clk_slew));
+                                                 setup = std::max(setup, arc.delay(rf, ep_sl, clk_sl_i));
                                              }
                                          }
                                          return setup;
+                                     },
+                                     [&](int rf) {
+                                         const double ep_sl = degrade_slew(m_sl[rf], wd_ep);
+                                         return lc->hold_time_rf(pin.name, rf, ep_sl, clk_sl_i);
                                      });
                 }
             }
@@ -1039,10 +1525,16 @@ StaReport analyze(const ir::Module& mod,
             const LibertyPin* dp = lc->find_pin(dpin);
             const double wd_ep   = get_sink_wire_delay(bk, dp ? dp->capacitance : 0.0);
             Rf2 d_sl = slew.contains(bk) ? slew[bk] : Rf2{cfg.input_slew_ns, cfg.input_slew_ns};
+            Rf2 m_sl = min_slew.contains(bk) ? min_slew[bk] : d_sl;
             collect_endpoint(bk, ep_name, mod.cells[i].name, false, static_cast<CellId>(i),
-                             0.0, wd_ep, [&](int rf) {
+                             cclk, 0.0, 0.0, wd_ep,
+                             [&](int rf) {
                                  const double ep_sl = degrade_slew(d_sl[rf], wd_ep);
-                                 return lc->setup_time_rf(dpin, rf, ep_sl, eff_clk_slew);
+                                 return lc->setup_time_rf(dpin, rf, ep_sl, clk_sl_i);
+                             },
+                             [&](int rf) {
+                                 const double ep_sl = degrade_slew(m_sl[rf], wd_ep);
+                                 return lc->hold_time_rf(dpin, rf, ep_sl, clk_sl_i);
                              });
         }
     }
@@ -1095,6 +1587,7 @@ StaReport analyze(const ir::Module& mod,
             if (!outp->timing_arcs.empty()) {
                 for (const auto& arc : outp->timing_arcs) {
                     if (arc.related_pin.empty()) continue;
+                    if (is_arc_pruned(cid, arc.related_pin, outp)) continue;
                     auto ipit = c.ports.find(arc.related_pin);
                     if (ipit == c.ports.end() || ipit->second.empty()) continue;
                     const LibertyPin* ip = lc->find_pin(arc.related_pin);
@@ -1105,6 +1598,7 @@ StaReport analyze(const ir::Module& mod,
                 double fb = lc->typical_delay(cap);
                 for (const auto& pin : lc->pins) {
                     if (pin.direction != PinDir::Input) continue;
+                    if (is_arc_pruned(cid, pin.name, outp)) continue;
                     auto ipit = c.ports.find(pin.name);
                     if (ipit == c.ports.end() || ipit->second.empty()) continue;
                     back_arc(ipit->second.bit(0), pin.capacitance, TimingSense::NonUnate, nullptr, fb);
@@ -1277,24 +1771,35 @@ StaReport analyze(const ir::Module& mod,
 
     auto reconstruct_timing_path = [&](const Endpoint& ep) -> TimingPath {
         std::vector<PathStep> rev_path;
+        std::vector<std::pair<CellId, BitKey>> rev_meta;
         BitKey cur = ep.bit;
         uint8_t cur_rf = ep.end_rf;
-        const bool use_tag = (ep.launch_tag == kTagReg || ep.launch_tag == kTagPort);
         for (int hops = 0; hops < 256; ++hops) {
             const PredInfo* pp = nullptr;
             double stage_arr = 0.0;
-            if (use_tag) {
-                auto tit = tag_state.find(cur);
-                if (tit != tag_state.end() && tit->second[ep.launch_tag].pred[cur_rf].cell != kInvalidId) {
-                    pp = &tit->second[ep.launch_tag].pred[cur_rf];
-                    stage_arr = tit->second[ep.launch_tag].at[cur_rf];
+            if (ep.is_hold) {
+                auto mit = min_pred.find(cur);
+                if (mit == min_pred.end() || mit->second[cur_rf].cell == kInvalidId) break;
+                pp = &mit->second[cur_rf];
+                stage_arr = min_arrival.contains(cur) ? min_arrival[cur][cur_rf] : 0.0;
+            } else {
+                if (ep.launch_tag >= 0) {
+                    auto tit = tag_slots.find(cur);
+                    if (tit != tag_slots.end()) {
+                        if (const TagSlot* ts = find_slot_const(tit->second, ep.launch_tag)) {
+                            if (ts->pred[cur_rf].cell != kInvalidId) {
+                                pp = &ts->pred[cur_rf];
+                                stage_arr = ts->at[cur_rf];
+                            }
+                        }
+                    }
                 }
-            }
-            if (!pp) {
-                auto pit = pred.find(cur);
-                if (pit == pred.end() || pit->second[cur_rf].cell == kInvalidId) break;
-                pp = &pit->second[cur_rf];
-                stage_arr = arrival.contains(cur) ? arrival[cur][cur_rf] : 0.0;
+                if (!pp) {
+                    auto pit = pred.find(cur);
+                    if (pit == pred.end() || pit->second[cur_rf].cell == kInvalidId) break;
+                    pp = &pit->second[cur_rf];
+                    stage_arr = arrival.contains(cur) ? arrival[cur][cur_rf] : 0.0;
+                }
             }
             const PredInfo& p = *pp;
             const Cell& c = mod.cells[p.cell];
@@ -1310,29 +1815,150 @@ StaReport analyze(const ir::Module& mod,
                 p.wire_delay,
                 p.wire_cap,
             });
+            rev_meta.emplace_back(p.cell, cur);
             if (!p.has_pred) break;
             cur    = p.in_bit;
             cur_rf = p.in_rf;
         }
         std::reverse(rev_path.begin(), rev_path.end());
+        std::reverse(rev_meta.begin(), rev_meta.end());
+
+        const std::string& cap_clk = clock_names[static_cast<size_t>(ep.capture_clk_idx)];
+        const std::string& l_clk   = clock_names[static_cast<size_t>(ep.launch_clk_idx)];
+        const double unc_val = ep.is_hold
+            ? (sdc ? sdc->effective_hold_uncertainty(cap_clk) : 0.0)
+            : (sdc ? sdc->effective_setup_uncertainty(cap_clk) : eff_unc);
 
         TimingPath tp;
         tp.startpoint           = ep.startpoint;
         tp.endpoint             = ep.name;
-        tp.clock_name           = primary_clk;
+        tp.clock_name           = cap_clk;
+        tp.launch_clock_name    = l_clk;
         tp.path_group           = ep.path_group;
         tp.path_group_weight    = ep.group_weight;
         tp.input_delay_ns       = ep.in_delay_ns;
         tp.output_delay_ns      = ep.out_delay_ns;
         tp.setup_ns             = ep.setup_ns;
-        tp.clock_uncertainty_ns = eff_unc;
+        tp.hold_ns              = ep.hold_ns;
+        tp.clock_uncertainty_ns = unc_val;
         tp.clock_period_ns      = ep.eff_period_ns;
         tp.data_arrival_ns      = ep.arrival_ns;
         tp.data_required_ns     = ep.required_ns;
         tp.slack_ns             = ep.slack_ns;
+        tp.gba_slack_ns         = ep.slack_ns;
+        tp.is_hold              = ep.is_hold;
+        tp.is_pba               = false;
         tp.startpoint_is_port   = ep.start_is_port;
         tp.endpoint_is_port     = ep.is_port;
         tp.steps                = std::move(rev_path);
+
+        // Optional Top-K Path-Based Analysis (PBA): re-propagate exact single-path slew
+        // to eliminate GBA worst-case fanin slew pessimism.
+        if (cfg.pba_mode && !tp.steps.empty()) {
+            double cur_at = tp.input_delay_ns;
+            double cur_sl = tp.startpoint_is_port
+                ? (sdc ? sdc->input_slew(tp.startpoint, cfg.input_slew_ns) : cfg.input_slew_ns)
+                : (sdc ? sdc->effective_clock_slew(cfg.clock_slew_ns, l_clk) : eff_clk_slew);
+            BitKey prev_bk{};
+            bool has_prev_bk = false;
+            int prev_rf = 0;
+
+            for (size_t si = 0; si < tp.steps.size(); ++si) {
+                auto& st = tp.steps[si];
+                const CellId cid = rev_meta[si].first;
+                const BitKey obk = rev_meta[si].second;
+                const Cell& c = mod.cells[cid];
+                const LibertyCell* lc = lcells[cid];
+                const int out_rf = (st.transition == 'r') ? 0 : 1;
+                if (!lc) {
+                    cur_at = st.arrival_ns;
+                    cur_sl = st.output_slew_ns;
+                    prev_bk = obk;
+                    has_prev_bk = true;
+                    prev_rf = out_rf;
+                    continue;
+                }
+                const double cap = st.load_cap_pf;
+                if (lc->is_sequential || c.kind == CellKind::Instance) {
+                    double d = st.stage_delay_ns;
+                    double sl = st.output_slew_ns;
+                    if (lc->is_sequential && c.kind == CellKind::TargetCell) {
+                        d  = lc->clk_to_q_delay_rf(out_rf, cap, cur_sl);
+                        sl = lc->clk_to_q_slew_rf(out_rf, cap, cur_sl);
+                    }
+                    st.stage_delay_ns = d;
+                    cur_at = d;
+                    st.arrival_ns = cur_at;
+                    st.output_slew_ns = sl;
+                    cur_sl = sl;
+                } else {
+                    const double pin_sl = degrade_slew(cur_sl, st.wire_delay_ns);
+                    const LibertyPin* outp = nullptr;
+                    for (const auto* op : lc->output_pins()) {
+                        auto opit = c.ports.find(op->name);
+                        if (opit != c.ports.end() && !opit->second.empty() && opit->second.bit(0).is_wire()) {
+                            SigBit ob = opit->second.bit(0);
+                            if (resolve(BitKey{*ob.wire, ob.offset}) == obk) { outp = op; break; }
+                        }
+                    }
+                    if (!outp) outp = lc->primary_output();
+                    double best_d = -1.0;
+                    double best_sl = st.output_slew_ns;
+                    if (outp && !outp->timing_arcs.empty()) {
+                        for (const auto& arc : outp->timing_arcs) {
+                            if (arc.related_pin.empty()) continue;
+                            if (has_prev_bk) {
+                                auto ipit = c.ports.find(arc.related_pin);
+                                if (ipit == c.ports.end() || ipit->second.empty() || !ipit->second.bit(0).is_wire()) continue;
+                                SigBit ib = ipit->second.bit(0);
+                                if (resolve(BitKey{*ib.wire, ib.offset}) != prev_bk) continue;
+                            }
+                            if (has_prev_bk && !valid_in_rf(arc.timing_sense, out_rf, prev_rf)) continue;
+                            double cd = arc.delay(out_rf, cap, pin_sl);
+                            double os = arc.transition(out_rf, cap, pin_sl);
+                            if (best_d < 0.0 || (ep.is_hold ? (cd < best_d) : (cd > best_d))) {
+                                best_d = cd;
+                                best_sl = os;
+                            }
+                        }
+                    }
+                    if (best_d >= 0.0) {
+                        st.stage_delay_ns = st.wire_delay_ns + best_d;
+                        cur_at += st.stage_delay_ns;
+                        st.arrival_ns = cur_at;
+                        st.output_slew_ns = best_sl;
+                        cur_sl = best_sl;
+                    } else {
+                        cur_at += st.stage_delay_ns;
+                        st.arrival_ns = cur_at;
+                        cur_sl = st.output_slew_ns;
+                    }
+                }
+                prev_bk = obk;
+                has_prev_bk = true;
+                prev_rf = out_rf;
+            }
+            tp.data_arrival_ns = cur_at + ep.end_wire_ns;
+            // Re-evaluate endpoint setup/hold time with exact PBA arrival slew.
+            if (!ep.is_port && ep.seq_cell != kInvalidId && ep.seq_cell < mod.cells.size() && lcells[ep.seq_cell]) {
+                const double ep_pba_sl = degrade_slew(cur_sl, ep.end_wire_ns);
+                const double cap_clk_sl = sdc ? sdc->effective_clock_slew(cfg.clock_slew_ns, cap_clk) : eff_clk_slew;
+                size_t sl_pos = ep.name.rfind('/');
+                std::string dpin = (sl_pos != std::string::npos) ? ep.name.substr(sl_pos + 1) : std::string{};
+                if (ep.is_hold) {
+                    const double new_hold = lcells[ep.seq_cell]->hold_time_rf(dpin, ep.end_rf, ep_pba_sl, cap_clk_sl);
+                    tp.data_required_ns += (new_hold - tp.hold_ns);
+                    tp.hold_ns = new_hold;
+                } else {
+                    const double new_setup = lcells[ep.seq_cell]->setup_time_rf(dpin, ep.end_rf, ep_pba_sl, cap_clk_sl);
+                    tp.data_required_ns -= (new_setup - tp.setup_ns);
+                    tp.setup_ns = new_setup;
+                }
+            }
+            tp.slack_ns = ep.is_hold ? (tp.data_arrival_ns - tp.data_required_ns)
+                                     : (tp.data_required_ns - tp.data_arrival_ns);
+            tp.is_pba = true;
+        }
         return tp;
     };
 
@@ -1377,7 +2003,7 @@ StaReport analyze(const ir::Module& mod,
     rep.violating_endpoints = viol;
     rep.total_endpoints     = static_cast<uint32_t>(endpoints.size());
 
-    // Extract global top-K worst endpoints (partial_sort for speed on large designs).
+    // Extract global top-K worst setup endpoints (partial_sort for speed on large designs).
     const size_t k = std::min<size_t>(std::max<uint32_t>(1, cfg.max_paths), endpoints.size());
     if (k > 0) {
         std::partial_sort(endpoints.begin(), endpoints.begin() + static_cast<ptrdiff_t>(k),
@@ -1390,7 +2016,180 @@ StaReport analyze(const ir::Module& mod,
         rep.critical_path = rep.top_paths.front().steps;
     }
 
+    // Aggregate Hold (min-delay) timing summary and top-K worst hold paths.
+    double min_hold_slack = std::numeric_limits<double>::infinity();
+    double hold_tns = 0.0;
+    uint32_t hold_viol = 0;
+    for (auto& hp : hold_endpoints) {
+        resolve_ep_group(hp);
+        if (hp.slack_ns < min_hold_slack) min_hold_slack = hp.slack_ns;
+        if (hp.slack_ns < -1e-9) {
+            hold_tns += hp.slack_ns;
+            ++hold_viol;
+        }
+    }
+    rep.min_hold_slack_ns        = hold_endpoints.empty() ? 0.0 : min_hold_slack;
+    rep.hold_wns_ns              = std::min(0.0, rep.min_hold_slack_ns);
+    rep.hold_tns_ns              = hold_tns;
+    rep.hold_violating_endpoints = hold_viol;
+
+    const size_t kh = std::min<size_t>(std::max<uint32_t>(1, cfg.max_paths), hold_endpoints.size());
+    if (kh > 0) {
+        std::partial_sort(hold_endpoints.begin(), hold_endpoints.begin() + static_cast<ptrdiff_t>(kh),
+                          hold_endpoints.end(),
+                          [](const Endpoint& a, const Endpoint& b) { return a.slack_ns < b.slack_ns; });
+        for (size_t idx = 0; idx < kh; ++idx) {
+            rep.hold_top_paths.push_back(reconstruct_timing_path(hold_endpoints[idx]));
+        }
+    }
+
     return rep;
+}
+
+std::string PowerReport::format_report_power(const std::string& design_name,
+                                             bool show_hierarchy) const {
+    const double tot = total_power_w();
+    auto pct = [&](double w) { return tot > 1e-18 ? (100.0 * w / tot) : 0.0; };
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4);
+    oss << "****************************************\n"
+        << "Report : power\n"
+        << "Design : " << design_name << "\n"
+        << "Tool   : Neo Synthesizer\n"
+        << "****************************************\n\n"
+        << "  Operating Voltage : " << std::setprecision(3) << voltage_v << " V\n"
+        << "  Clock Period      : " << clock_period_ns << " ns ("
+        << std::setprecision(2) << (clock_period_ns > 1e-9 ? (1000.0 / clock_period_ns) : 0.0) << " MHz)\n"
+        << "  Default Toggle    : " << std::setprecision(3) << toggle_rate << " toggles/cycle\n\n"
+        << std::setprecision(4)
+        << "  Power Component            Power (mW)     Share\n"
+        << "  -------------------------------------------------\n"
+        << "  Internal Power        " << std::setw(14) << (internal_power_w * 1e3)
+        << std::setw(10) << std::setprecision(2) << pct(internal_power_w) << "%\n"
+        << std::setprecision(4)
+        << "  Switching Power       " << std::setw(14) << (switching_power_w * 1e3)
+        << std::setw(10) << std::setprecision(2) << pct(switching_power_w) << "%\n"
+        << std::setprecision(4)
+        << "  Leakage Power         " << std::setw(14) << (leakage_power_w * 1e3)
+        << std::setw(10) << std::setprecision(2) << pct(leakage_power_w) << "%\n"
+        << "  -------------------------------------------------\n"
+        << std::setprecision(4)
+        << "  Total Power           " << std::setw(14) << (tot * 1e3)
+        << std::setw(10) << std::setprecision(2) << 100.0 << "%\n\n"
+        << std::setprecision(4)
+        << "  Group Breakdown            Power (mW)     Share\n"
+        << "  -------------------------------------------------\n"
+        << "  Combinational         " << std::setw(14) << (comb_power_w * 1e3)
+        << std::setw(10) << std::setprecision(2) << pct(comb_power_w) << "%\n"
+        << std::setprecision(4)
+        << "  Sequential            " << std::setw(14) << (seq_power_w * 1e3)
+        << std::setw(10) << std::setprecision(2) << pct(seq_power_w) << "%\n"
+        << std::setprecision(4)
+        << "  Macro / Black Box     " << std::setw(14) << (macro_power_w * 1e3)
+        << std::setw(10) << std::setprecision(2) << pct(macro_power_w) << "%\n";
+
+    if (show_hierarchy && !hierarchy.empty()) {
+        oss << "\n  Hierarchy                  Cells     Int(mW)     Sw(mW)   Leak(mW)  Total(mW)\n"
+            << "  -----------------------------------------------------------------------------\n";
+        for (size_t i = 0; i < std::min<size_t>(hierarchy.size(), 24); ++i) {
+            const auto& h = hierarchy[i];
+            oss << "  " << std::left << std::setw(24) << h.name.substr(0, 23)
+                << std::right << std::setw(7) << h.cell_count
+                << std::setprecision(4)
+                << std::setw(12) << (h.internal_w * 1e3)
+                << std::setw(11) << (h.switching_w * 1e3)
+                << std::setw(11) << (h.leakage_w * 1e3)
+                << std::setw(11) << (h.total_w() * 1e3) << "\n";
+        }
+    }
+    return oss.str();
+}
+
+PowerReport analyze_power(const ir::Module& mod,
+                          const tech::LibertyLibrary& lib,
+                          const StaReport& sta_rep,
+                          const StaConfig& cfg) {
+    PowerReport pr;
+    const TimingConstraints* sdc = cfg.constraints ? &(*cfg.constraints) : nullptr;
+    pr.voltage_v       = lib.nom_voltage_v > 0.0 ? lib.nom_voltage_v : 1.0;
+    pr.clock_period_ns = sdc ? sdc->effective_clock_period(cfg.clock_period_ns) : cfg.clock_period_ns;
+    pr.toggle_rate     = sdc ? sdc->default_toggle_rate : 0.2;
+    const double freq_hz   = (pr.clock_period_ns > 1e-9) ? (1e9 / pr.clock_period_ns) : 0.0;
+    const double v2        = pr.voltage_v * pr.voltage_v;
+    const double e_scale_j = lib.power_energy_scale_to_j();
+
+    std::unordered_map<std::string, const LibertyCell*> lib_map;
+    lib_map.reserve(lib.cells.size() * 2);
+    for (const auto& c : lib.cells) lib_map[c.name] = &c;
+
+    auto hier_key = [](const std::string& cname) -> std::string {
+        auto pos = cname.find("__");
+        if (pos != std::string::npos && pos > 0) return cname.substr(0, pos);
+        auto slash = cname.find('/');
+        if (slash != std::string::npos && slash > 0) return cname.substr(0, slash);
+        return "(top)";
+    };
+
+    std::unordered_map<std::string, HierPowerEntry> hmap;
+    for (size_t i = 0; i < mod.cells.size(); ++i) {
+        const auto& c = mod.cells[i];
+        auto it = lib_map.find(c.type_name);
+        if (it == lib_map.end()) continue;
+        const LibertyCell* lc = it->second;
+
+        double tr = pr.toggle_rate;
+        if (sdc && !sdc->switching_activity.empty()) {
+            if (auto ait = sdc->switching_activity.find(c.name); ait != sdc->switching_activity.end()) {
+                tr = ait->second.toggle_rate;
+            }
+        }
+        const double load_pf = (i < sta_rep.cell_load.size()) ? sta_rep.cell_load[i] : 0.0;
+        const double in_sl   = (i < sta_rep.cell_in_slew.size() && sta_rep.cell_in_slew[i] > 0.0)
+                                   ? sta_rep.cell_in_slew[i]
+                                   : cfg.input_slew_ns;
+
+        // 1. Static leakage power (Watts)
+        const double p_leak = lc->leakage_power_w;
+        // 2. Output net switching power: P_sw = 0.5 * toggle_rate * f_clk * C_load * Vdd^2
+        const double p_sw   = 0.5 * tr * freq_hz * (load_pf * 1e-12) * v2;
+        // 3. Internal power from Liberty internal_power tables:
+        //    Sequential cells toggle their clock pin 2x per cycle + data toggles at `tr`.
+        double p_int = 0.0;
+        const double out_e_j = lc->internal_energy_j({}, load_pf, in_sl, e_scale_j);
+        p_int += 0.5 * tr * freq_hz * out_e_j;
+        if (lc->is_sequential || lc->is_clock_gate) {
+            for (const auto& p : lc->pins) {
+                if (!p.is_clock || p.internal_powers.empty()) continue;
+                double clk_e = 0.0;
+                for (const auto& pa : p.internal_powers) clk_e += pa.avg_energy(load_pf, cfg.clock_slew_ns);
+                clk_e = (clk_e / static_cast<double>(p.internal_powers.size())) * e_scale_j;
+                p_int += freq_hz * clk_e; // rising + falling clock edges = 2 * 0.5 * f_clk
+            }
+        }
+
+        pr.leakage_power_w   += p_leak;
+        pr.switching_power_w += p_sw;
+        pr.internal_power_w  += p_int;
+        const double p_tot = p_leak + p_sw + p_int;
+        if (c.kind == CellKind::Instance || lc->is_macro) pr.macro_power_w += p_tot;
+        else if (lc->is_sequential || lc->is_clock_gate) pr.seq_power_w += p_tot;
+        else pr.comb_power_w += p_tot;
+
+        auto& he = hmap[hier_key(c.name)];
+        if (he.name.empty()) he.name = hier_key(c.name);
+        he.cell_count++;
+        he.internal_w  += p_int;
+        he.switching_w += p_sw;
+        he.leakage_w   += p_leak;
+    }
+
+    pr.hierarchy.reserve(hmap.size());
+    for (auto& [k, v] : hmap) pr.hierarchy.push_back(std::move(v));
+    std::sort(pr.hierarchy.begin(), pr.hierarchy.end(),
+              [](const HierPowerEntry& a, const HierPowerEntry& b) {
+                  return a.total_w() > b.total_w();
+              });
+    return pr;
 }
 
 } // namespace neo::sta

@@ -57,6 +57,7 @@ add_library(neo_core
     src/tech/abc_bridge.cpp
     src/sta/sdc.cpp
     src/sta/sta.cpp
+    src/sta/incremental_sta.cpp
     src/tcl/tcl_shell.cpp
     src/gui/gui_server.cpp
     src/backend/verilog_writer.cpp

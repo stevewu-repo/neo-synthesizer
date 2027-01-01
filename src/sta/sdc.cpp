@@ -113,6 +113,82 @@ double TimingConstraints::effective_setup_uncertainty(const std::string& clock_n
     return 0.0;
 }
 
+double TimingConstraints::effective_hold_uncertainty(const std::string& clock_name) const {
+    if (!clock_name.empty()) {
+        if (const auto* c = find_clock(clock_name)) return c->uncertainty_hold_ns;
+    }
+    if (!clocks.empty()) return clocks.front().uncertainty_hold_ns;
+    return 0.0;
+}
+
+double TimingConstraints::effective_clock_latency(const std::string& clock_name) const {
+    if (!clock_name.empty()) {
+        if (const auto* c = find_clock(clock_name)) return c->latency_ns;
+    }
+    if (!clocks.empty()) return clocks.front().latency_ns;
+    return 0.0;
+}
+
+std::string TimingConstraints::port_clock(const std::string& port_name) const {
+    if (auto it = ports.find(port_name); it != ports.end() && !it->second.clock_name.empty()) {
+        return it->second.clock_name;
+    }
+    const std::string base = strip_bit_index(port_name);
+    if (auto it = ports.find(base); it != ports.end() && !it->second.clock_name.empty()) {
+        return it->second.clock_name;
+    }
+    return clocks.empty() ? std::string{} : clocks.front().name;
+}
+
+bool TimingConstraints::are_clocks_exclusive(const std::string& clk_a,
+                                             const std::string& clk_b) const {
+    if (clk_a.empty() || clk_b.empty() || clk_a == clk_b) return false;
+    for (const auto& cg : clock_groups) {
+        int grp_a = -1, grp_b = -1;
+        for (size_t gi = 0; gi < cg.groups.size(); ++gi) {
+            for (const auto& pat : cg.groups[gi]) {
+                if (sdc_glob_match(pat, clk_a)) grp_a = static_cast<int>(gi);
+                if (sdc_glob_match(pat, clk_b)) grp_b = static_cast<int>(gi);
+            }
+        }
+        if (grp_a >= 0 && grp_b >= 0 && grp_a != grp_b) return true;
+    }
+    return false;
+}
+
+double TimingConstraints::setup_capture_window(const std::string& launch_clk,
+                                               const std::string& capture_clk,
+                                               int multicycle,
+                                               double fallback_period_ns) const {
+    const ClockDef* lc = find_clock(launch_clk);
+    const ClockDef* cc = find_clock(capture_clk);
+    const double lp = lc ? lc->period_ns : fallback_period_ns;
+    const double cp = cc ? cc->period_ns : fallback_period_ns;
+    const double lat_diff = (cc ? cc->latency_ns : 0.0) - (lc ? lc->latency_ns : 0.0);
+    const int mc = std::max(1, multicycle);
+    if (!lc || !cc || launch_clk == capture_clk || std::abs(lp - cp) < 1e-6) {
+        return cp * static_cast<double>(mc) + lat_diff;
+    }
+    // Exact minimum positive synchronous launch -> capture edge separation across up to 64 cycles.
+    const double l_off = lc->rise_edge_ns;
+    const double c_off = cc->rise_edge_ns;
+    double best = std::min(lp, cp);
+    bool found = false;
+    for (int i = 0; i < 64; ++i) {
+        const double te_launch = l_off + static_cast<double>(i) * lp;
+        const int j_start = std::max(0, static_cast<int>(std::floor((te_launch - c_off) / cp)));
+        for (int j = j_start; j <= j_start + 2; ++j) {
+            const double te_cap = c_off + static_cast<double>(j) * cp;
+            const double diff = te_cap - te_launch;
+            if (diff > 1e-6 && (!found || diff < best)) {
+                best = diff;
+                found = true;
+            }
+        }
+    }
+    return (found ? best : cp) + static_cast<double>(mc - 1) * cp + lat_diff;
+}
+
 double TimingConstraints::effective_clock_slew(double fallback_ns,
                                                const std::string& clock_name) const {
     if (!clock_name.empty()) {
@@ -138,6 +214,20 @@ double TimingConstraints::input_delay_max(const std::string& port_name,
     return fallback_ns;
 }
 
+double TimingConstraints::input_delay_min(const std::string& port_name,
+                                          double fallback_ns) const {
+    if (auto it = ports.find(port_name); it != ports.end()) {
+        if (it->second.input_delay_min_ns) return *it->second.input_delay_min_ns;
+        if (it->second.input_delay_max_ns) return *it->second.input_delay_max_ns;
+    }
+    const std::string base = strip_bit_index(port_name);
+    if (auto it = ports.find(base); it != ports.end()) {
+        if (it->second.input_delay_min_ns) return *it->second.input_delay_min_ns;
+        if (it->second.input_delay_max_ns) return *it->second.input_delay_max_ns;
+    }
+    return fallback_ns;
+}
+
 double TimingConstraints::output_delay_max(const std::string& port_name,
                                            double fallback_ns) const {
     if (auto it = ports.find(port_name); it != ports.end() && it->second.output_delay_max_ns) {
@@ -146,6 +236,20 @@ double TimingConstraints::output_delay_max(const std::string& port_name,
     const std::string base = strip_bit_index(port_name);
     if (auto it = ports.find(base); it != ports.end() && it->second.output_delay_max_ns) {
         return *it->second.output_delay_max_ns;
+    }
+    return fallback_ns;
+}
+
+double TimingConstraints::output_delay_min(const std::string& port_name,
+                                           double fallback_ns) const {
+    if (auto it = ports.find(port_name); it != ports.end()) {
+        if (it->second.output_delay_min_ns) return *it->second.output_delay_min_ns;
+        if (it->second.output_delay_max_ns) return *it->second.output_delay_max_ns;
+    }
+    const std::string base = strip_bit_index(port_name);
+    if (auto it = ports.find(base); it != ports.end()) {
+        if (it->second.output_delay_min_ns) return *it->second.output_delay_min_ns;
+        if (it->second.output_delay_max_ns) return *it->second.output_delay_max_ns;
     }
     return fallback_ns;
 }
@@ -187,6 +291,18 @@ bool TimingConstraints::is_false_path(const std::string& from_name,
     return false;
 }
 
+bool TimingConstraints::is_arc_disabled(const std::string& cell_name,
+                                        const std::string& from_pin,
+                                        const std::string& to_pin) const {
+    for (const auto& dt : disable_timings) {
+        if (!sdc_glob_match(dt.cell_pattern, cell_name)) continue;
+        if (!dt.from_pin.empty() && !sdc_glob_match(dt.from_pin, from_pin)) continue;
+        if (!dt.to_pin.empty() && !sdc_glob_match(dt.to_pin, to_pin)) continue;
+        return true;
+    }
+    return false;
+}
+
 int TimingConstraints::setup_multicycle(const std::string& from_name,
                                         const std::string& to_name) const {
     int mult = 1;
@@ -200,11 +316,37 @@ int TimingConstraints::setup_multicycle(const std::string& from_name,
     return mult;
 }
 
+int TimingConstraints::hold_multicycle(const std::string& from_name,
+                                       const std::string& to_name) const {
+    int mult = 0;
+    for (const auto& ex : exceptions) {
+        if (ex.kind != TimingException::Kind::MulticycleHold) continue;
+        if (matches_any_pattern(ex.from_patterns, from_name) &&
+            matches_any_pattern(ex.to_patterns, to_name)) {
+            mult = ex.multiplier;
+        }
+    }
+    return mult;
+}
+
 std::optional<double> TimingConstraints::max_delay_override(const std::string& from_name,
                                                             const std::string& to_name) const {
     std::optional<double> val;
     for (const auto& ex : exceptions) {
         if (ex.kind != TimingException::Kind::MaxDelay) continue;
+        if (matches_any_pattern(ex.from_patterns, from_name) &&
+            matches_any_pattern(ex.to_patterns, to_name)) {
+            val = ex.delay_ns;
+        }
+    }
+    return val;
+}
+
+std::optional<double> TimingConstraints::min_delay_override(const std::string& from_name,
+                                                            const std::string& to_name) const {
+    std::optional<double> val;
+    for (const auto& ex : exceptions) {
+        if (ex.kind != TimingException::Kind::MinDelay) continue;
         if (matches_any_pattern(ex.from_patterns, from_name) &&
             matches_any_pattern(ex.to_patterns, to_name)) {
             val = ex.delay_ns;
@@ -332,12 +474,28 @@ std::string TimingConstraints::to_sdc(
 
     // 1. Clocks & clock properties
     for (const auto& c : clocks) {
-        oss << "create_clock -name {" << c.name << "} -period "
-            << format_sdc_double(c.period_ns);
-        if (!c.port_names.empty()) {
-            oss << " [get_ports " << join_braced_list(c.port_names) << "]";
+        if (c.is_generated) {
+            oss << "create_generated_clock -name {" << c.name << "}";
+            if (!c.master_clock.empty()) oss << " -master_clock {" << c.master_clock << "}";
+            if (!c.source_pin.empty()) oss << " -source {" << c.source_pin << "}";
+            if (c.divide_by > 1) oss << " -divide_by " << c.divide_by;
+            if (c.multiply_by > 1) oss << " -multiply_by " << c.multiply_by;
+            if (!c.port_names.empty()) {
+                oss << " " << format_exception_targets(c.port_names, design_ports);
+            }
+            oss << "\n";
+        } else {
+            oss << "create_clock -name {" << c.name << "} -period "
+                << format_sdc_double(c.period_ns);
+            if (!c.port_names.empty()) {
+                oss << " [get_ports " << join_braced_list(c.port_names) << "]";
+            }
+            oss << "\n";
         }
-        oss << "\n";
+        if (std::abs(c.latency_ns) > 1e-9) {
+            oss << "set_clock_latency " << format_sdc_double(c.latency_ns)
+                << " [get_clocks {" << c.name << "}]\n";
+        }
         if (c.uncertainty_setup_ns > 0.0) {
             oss << "set_clock_uncertainty -setup "
                 << format_sdc_double(c.uncertainty_setup_ns)
@@ -353,6 +511,18 @@ std::string TimingConstraints::to_sdc(
                 << format_sdc_double(*c.transition_ns)
                 << " [get_clocks {" << c.name << "}]\n";
         }
+    }
+    for (const auto& cg : clock_groups) {
+        oss << "set_clock_groups ";
+        switch (cg.kind) {
+            case ClockGroupDef::Kind::Asynchronous:        oss << "-asynchronous"; break;
+            case ClockGroupDef::Kind::LogicallyExclusive:  oss << "-logically_exclusive"; break;
+            case ClockGroupDef::Kind::PhysicallyExclusive: oss << "-physically_exclusive"; break;
+        }
+        for (const auto& g : cg.groups) {
+            oss << " -group " << join_braced_list(g);
+        }
+        oss << "\n";
     }
 
     // 2. Port constraints grouped by (value, clock) for compact, deterministic SDC
@@ -424,6 +594,9 @@ std::string TimingConstraints::to_sdc(
             case TimingException::Kind::MaxDelay:
                 oss << "set_max_delay " << format_sdc_double(ex.delay_ns);
                 break;
+            case TimingException::Kind::MinDelay:
+                oss << "set_min_delay " << format_sdc_double(ex.delay_ns);
+                break;
         }
         if (!ex.from_patterns.empty()) {
             oss << " -from " << format_exception_targets(ex.from_patterns, design_ports);
@@ -450,6 +623,24 @@ std::string TimingConstraints::to_sdc(
         if (pg.critical_range_ns > 0.0) {
             oss << " -critical_range " << format_sdc_double(pg.critical_range_ns);
         }
+        oss << "\n";
+    }
+
+    // 3c. Case analysis & disabled timing arcs
+    if (!case_analysis.empty() || !disable_timings.empty()) oss << "\n";
+    std::vector<std::string> sorted_cases;
+    sorted_cases.reserve(case_analysis.size());
+    for (const auto& kv : case_analysis) sorted_cases.push_back(kv.first);
+    std::sort(sorted_cases.begin(), sorted_cases.end());
+    for (const auto& target : sorted_cases) {
+        std::vector<std::string> one{target};
+        oss << "set_case_analysis " << static_cast<int>(case_analysis.at(target))
+            << " " << format_exception_targets(one, design_ports) << "\n";
+    }
+    for (const auto& dt : disable_timings) {
+        oss << "set_disable_timing {" << dt.cell_pattern << "}";
+        if (!dt.from_pin.empty()) oss << " -from {" << dt.from_pin << "}";
+        if (!dt.to_pin.empty()) oss << " -to {" << dt.to_pin << "}";
         oss << "\n";
     }
 

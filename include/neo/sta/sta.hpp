@@ -40,6 +40,8 @@ struct StaConfig {
     std::string wire_load_model;
     std::optional<tech::WireTreeType> wire_tree_type;
     std::optional<TimingConstraints> constraints;
+    /// When true, re-evaluates exact single-path slew (PBA) on extracted top-K paths.
+    bool pba_mode = false;
 };
 
 struct PathStep {
@@ -58,17 +60,22 @@ struct PathStep {
 struct TimingPath {
     std::string startpoint;
     std::string endpoint;
-    std::string clock_name;
+    std::string clock_name;        // capture clock name
+    std::string launch_clock_name; // launch clock name (same as clock_name for single-clock)
     std::string path_group;
     double path_group_weight    = 1.0;
     double input_delay_ns       = 0.0;
     double output_delay_ns      = 0.0;
     double setup_ns             = 0.0;
+    double hold_ns              = 0.0;
     double clock_uncertainty_ns = 0.0;
     double clock_period_ns      = 1.0;
     double data_arrival_ns      = 0.0;
     double data_required_ns     = 0.0;
     double slack_ns             = 0.0;
+    double gba_slack_ns         = 0.0;
+    bool is_hold                = false;
+    bool is_pba                 = false;
     bool startpoint_is_port     = false;
     bool endpoint_is_port       = false;
     std::vector<PathStep> steps;
@@ -84,6 +91,16 @@ struct PathGroupReport {
     double tns_ns              = 0.0;
     uint32_t violating_endpoints = 0;
     uint32_t total_endpoints     = 0;
+    // Hold (min-delay) timing summary
+    double min_hold_slack_ns          = 0.0;
+    double hold_wns_ns                = 0.0;
+    double hold_tns_ns                = 0.0;
+    uint32_t hold_violating_endpoints = 0;
+    // Case analysis / disabled arcs diagnostics
+    uint32_t case_constant_nets       = 0;
+    uint32_t disabled_arc_count       = 0;
+    // Active clock domain count
+    uint32_t num_clocks               = 1;
     uint32_t critical_levels     = 0;
     std::vector<TimingPath> top_paths;
 };
@@ -101,6 +118,16 @@ struct StaReport {
     bool has_weighted_groups     = false;
     uint32_t violating_endpoints = 0;
     uint32_t total_endpoints     = 0;
+    // Hold (min-delay) timing summary
+    double min_hold_slack_ns          = 0.0;
+    double hold_wns_ns                = 0.0;
+    double hold_tns_ns                = 0.0;
+    uint32_t hold_violating_endpoints = 0;
+    // Case analysis / disabled arcs diagnostics
+    uint32_t case_constant_nets       = 0;
+    uint32_t disabled_arc_count       = 0;
+    // Active clock domain count
+    uint32_t num_clocks               = 1;
     std::string active_wire_load;
     double total_wire_cap_pf     = 0.0;
     double total_area            = 0.0;
@@ -130,6 +157,7 @@ struct StaReport {
     std::unordered_map<std::string, double> endpoint_slacks;
     std::vector<PathStep> critical_path;
     std::vector<TimingPath> top_paths;
+    std::vector<TimingPath> hold_top_paths;
     std::vector<PathGroupReport> path_groups;
     std::vector<std::string> errors;
 
@@ -139,14 +167,48 @@ struct StaReport {
     std::string format_report_timing(uint32_t max_paths = 1,
                                      int sig_digits = 4,
                                      bool show_nets = false,
-                                     const std::string& group_filter = "") const;
+                                     const std::string& group_filter = "",
+                                     const std::string& delay_type = "max") const;
     std::string format_report_area(const std::string& design_name) const;
     std::string format_report_qor(const std::string& design_name) const;
+};
+
+struct HierPowerEntry {
+    std::string name;
+    uint32_t cell_count = 0;
+    double internal_w   = 0.0;
+    double switching_w  = 0.0;
+    double leakage_w    = 0.0;
+    double total_w() const { return internal_w + switching_w + leakage_w; }
+};
+
+struct PowerReport {
+    bool ok = true;
+    double voltage_v         = 1.0;
+    double clock_period_ns   = 1.0;
+    double toggle_rate       = 0.2;
+    double internal_power_w  = 0.0;
+    double switching_power_w = 0.0;
+    double leakage_power_w   = 0.0;
+    double comb_power_w      = 0.0;
+    double seq_power_w       = 0.0;
+    double macro_power_w     = 0.0;
+    std::vector<HierPowerEntry> hierarchy;
+
+    double total_power_w() const { return internal_power_w + switching_power_w + leakage_power_w; }
+    std::string format_report_power(const std::string& design_name,
+                                    bool show_hierarchy = false) const;
 };
 
 /// Run Static Timing Analysis on a Liberty-mapped Module.
 StaReport analyze(const ir::Module& mod,
                   const tech::LibertyLibrary& lib,
                   const StaConfig& cfg = {});
+
+/// Compute static (leakage) and dynamic (internal + switching) power on a Liberty-mapped Module.
+PowerReport analyze_power(const ir::Module& mod,
+                          const tech::LibertyLibrary& lib,
+                          const StaReport& sta_rep,
+                          const StaConfig& cfg = {});
 
 } // namespace neo::sta

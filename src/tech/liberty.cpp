@@ -416,6 +416,18 @@ public:
                     lib.default_wire_load_mode = val;
                 } else if (name == "default_wire_load_selection") {
                     lib.default_wire_load_selection = val;
+                } else if (name == "nom_voltage") {
+                    lib.nom_voltage_v = fast_strtod(val, 1.0);
+                } else if (name == "leakage_power_unit") {
+                    std::string low = val;
+                    std::transform(low.begin(), low.end(), low.begin(),
+                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    double mult = fast_strtod(low, 1.0);
+                    if (low.find("pw") != std::string::npos) lib.leakage_scale_to_w = mult * 1e-12;
+                    else if (low.find("nw") != std::string::npos) lib.leakage_scale_to_w = mult * 1e-9;
+                    else if (low.find("uw") != std::string::npos) lib.leakage_scale_to_w = mult * 1e-6;
+                    else if (low.find("mw") != std::string::npos) lib.leakage_scale_to_w = mult * 1e-3;
+                    else if (low.find("w")  != std::string::npos) lib.leakage_scale_to_w = mult;
                 }
                 continue;
             }
@@ -429,7 +441,7 @@ public:
                         parse_cell(cell, lib);
                         lib.cells.push_back(std::move(cell));
                     }
-                } else if (name == "lu_table_template") {
+                } else if (name == "lu_table_template" || name == "power_lut_template") {
                     auto targs = read_paren_args();
                     if (consume_char('{')) {
                         parse_lu_template(targs.empty() ? std::string{} : targs[0], lib);
@@ -782,7 +794,8 @@ private:
         if (!tname.empty()) templates_[tname] = std::move(info);
     }
 
-    NldmTable parse_nldm_table(const std::string& tname, const LibertyLibrary& lib) {
+    NldmTable parse_nldm_table(const std::string& tname, const LibertyLibrary& lib,
+                               bool scale_values_as_time = true) {
         NldmTable tbl;
         bool var1_is_time = true;
         bool var2_is_time = false;
@@ -829,8 +842,43 @@ private:
             for (double& v : local_i2) v *= s;
             tbl.index_2 = std::move(local_i2);
         }
-        for (double& v : tbl.values) v *= lib.time_scale_to_ns;
+        if (scale_values_as_time) {
+            for (double& v : tbl.values) v *= lib.time_scale_to_ns;
+        }
         return tbl;
+    }
+
+    PowerArc parse_internal_power(const LibertyLibrary& lib) {
+        PowerArc parc;
+        while (pos_ < n_) {
+            skip_ws_comments();
+            if (pos_ >= n_ || src_[pos_] == '}') { if (pos_ < n_) ++pos_; break; }
+            if (src_[pos_] == ';') { ++pos_; continue; }
+            std::string_view key = read_ident();
+            skip_ws_comments();
+            if (pos_ < n_ && src_[pos_] == ':') {
+                ++pos_;
+                std::string val = read_simple_value();
+                if (key == "related_pin") parc.related_pin = std::move(val);
+            } else if (pos_ < n_ && src_[pos_] == '(') {
+                if (key == "rise_power") {
+                    auto args = read_paren_args();
+                    if (consume_char('{')) {
+                        parc.rise_power = parse_nldm_table(args.empty() ? std::string{} : args[0], lib, false);
+                    }
+                } else if (key == "fall_power") {
+                    auto args = read_paren_args();
+                    if (consume_char('{')) {
+                        parc.fall_power = parse_nldm_table(args.empty() ? std::string{} : args[0], lib, false);
+                    }
+                } else {
+                    skip_paren_and_optional_block();
+                }
+            } else {
+                ++pos_;
+            }
+        }
+        return parc;
     }
 
     TimingArc parse_timing(const LibertyLibrary& lib) {
@@ -934,8 +982,16 @@ private:
                     if (consume_char('{')) {
                         pin.timing_arcs.push_back(parse_timing(lib));
                     }
+                } else if (key == "internal_power") {
+                    (void)read_paren_args();
+                    if (consume_char('{')) {
+                        PowerArc pa = parse_internal_power(lib);
+                        if (!pa.rise_power.empty() || !pa.fall_power.empty()) {
+                            pin.internal_powers.push_back(std::move(pa));
+                        }
+                    }
                 } else {
-                    // Fast-skip internal_power, receiver_capacitance, etc.
+                    // Fast-skip receiver_capacitance, etc.
                     skip_paren_and_optional_block();
                 }
             } else {
@@ -1069,6 +1125,9 @@ private:
     void parse_cell(LibertyCell& cell, const LibertyLibrary& lib) {
         bool has_disallowed_construct = false;
         bool has_statetable = false;
+        bool has_cell_leakage = false;
+        double leak_sum = 0.0;
+        uint32_t leak_cnt = 0;
         std::string icg_style;
         while (pos_ < n_) {
             skip_ws_comments();
@@ -1080,6 +1139,10 @@ private:
                 ++pos_;
                 std::string val = read_simple_value();
                 if (key == "area") cell.area = fast_strtod(val, 1.0);
+                else if (key == "cell_leakage_power") {
+                    cell.leakage_power_w = std::max(0.0, fast_strtod(val, 0.0)) * lib.leakage_scale_to_w;
+                    has_cell_leakage = true;
+                }
                 else if (key == "dont_use") cell.dont_use = cell.dont_use || parse_bool_sv(val);
                 else if (key == "dont_touch") cell.dont_touch = cell.dont_touch || parse_bool_sv(val);
                 else if (key == "is_macro_cell") {
@@ -1123,13 +1186,39 @@ private:
                         has_disallowed_construct = true;
                     }
                     skip_paren_and_optional_block();
+                } else if (key == "leakage_power") {
+                    (void)read_paren_args();
+                    if (consume_char('{')) {
+                        while (pos_ < n_) {
+                            skip_ws_comments();
+                            if (pos_ >= n_ || src_[pos_] == '}') { if (pos_ < n_) ++pos_; break; }
+                            if (src_[pos_] == ';') { ++pos_; continue; }
+                            std::string_view lkey = read_ident();
+                            skip_ws_comments();
+                            if (pos_ < n_ && src_[pos_] == ':') {
+                                ++pos_;
+                                std::string lval = read_simple_value();
+                                if (lkey == "value") {
+                                    leak_sum += std::max(0.0, fast_strtod(lval, 0.0));
+                                    ++leak_cnt;
+                                }
+                            } else if (pos_ < n_ && src_[pos_] == '(') {
+                                skip_paren_and_optional_block();
+                            } else {
+                                ++pos_;
+                            }
+                        }
+                    }
                 } else {
-                    // Fast-skip leakage_power, pg_pin, bus, memory, etc.
+                    // Fast-skip pg_pin, memory, etc.
                     skip_paren_and_optional_block();
                 }
             } else {
                 ++pos_;
             }
+        }
+        if (!has_cell_leakage && leak_cnt > 0) {
+            cell.leakage_power_w = (leak_sum / static_cast<double>(leak_cnt)) * lib.leakage_scale_to_w;
         }
         if (cell.is_clock_gate) {
             LibertyIcgInfo info;
@@ -1341,6 +1430,72 @@ double LibertyCell::setup_time_rf(const std::string& pin_name,
 double LibertyCell::setup_time(double data_slew_ns, double clk_slew_ns) const {
     return std::max(setup_time_rf({}, 0, data_slew_ns, clk_slew_ns),
                     setup_time_rf({}, 1, data_slew_ns, clk_slew_ns));
+}
+
+double LibertyCell::hold_time_rf(const std::string& pin_name,
+                                 int data_rf,
+                                 double data_slew_ns,
+                                 double clk_slew_ns) const {
+    auto query_pin = [&](const LibertyPin& p) -> std::optional<double> {
+        bool found = false;
+        double worst = -1e9;
+        for (const auto& arc : p.timing_arcs) {
+            if (arc.timing_type.find("hold") != std::string::npos) {
+                const NldmTable& tbl = (data_rf == 0) ? arc.cell_rise : arc.cell_fall;
+                double v = !tbl.empty()
+                               ? tbl.lookup(clk_slew_ns, data_slew_ns)
+                               : (data_rf == 0 ? arc.intrinsic_rise : arc.intrinsic_fall);
+                if (!found || v > worst) {
+                    worst = v;
+                    found = true;
+                }
+            }
+        }
+        return found ? std::optional<double>(worst) : std::nullopt;
+    };
+
+    if (!pin_name.empty()) {
+        if (const LibertyPin* p = find_pin(pin_name)) {
+            if (auto v = query_pin(*p)) return *v;
+        }
+    }
+    for (const auto& p : pins) {
+        if (p.direction != PinDir::Input) continue;
+        if (auto v = query_pin(p)) return *v;
+    }
+    return 0.0;
+}
+
+double LibertyCell::internal_energy_j(const std::string& out_pin,
+                                      double load_cap_pf,
+                                      double input_slew_ns,
+                                      double energy_scale_to_j) const {
+    auto avg_pin_energy = [&](const LibertyPin& p) -> double {
+        if (p.internal_powers.empty()) return 0.0;
+        double sum = 0.0;
+        for (const auto& pa : p.internal_powers) {
+            sum += pa.avg_energy(load_cap_pf, input_slew_ns);
+        }
+        return (sum / static_cast<double>(p.internal_powers.size())) * energy_scale_to_j;
+    };
+    if (!out_pin.empty()) {
+        if (const LibertyPin* p = find_pin(out_pin)) {
+            double e = avg_pin_energy(*p);
+            if (e > 0.0) return e;
+        }
+    }
+    if (const LibertyPin* po = primary_output()) {
+        double e = avg_pin_energy(*po);
+        if (e > 0.0) return e;
+    }
+    // Include sequential/clock-pin hidden internal power if output pin table is absent.
+    double total = 0.0;
+    for (const auto& p : pins) {
+        if (p.is_clock || p.direction == PinDir::Output) {
+            total += avg_pin_energy(p);
+        }
+    }
+    return total;
 }
 
 const LibertyCell* LibertyLibrary::find_cell(const std::string& cell_name) const {

@@ -146,13 +146,15 @@ void TclShell::register_commands() {
         "remove_from_collection", "add_to_collection", "sizeof_collection",
         "get_object_name", "load_of",
         // SDC constraints
-        "create_clock", "set_clock_uncertainty", "set_clock_transition",
+        "create_clock", "create_generated_clock", "set_clock_groups",
+        "set_clock_latency", "set_clock_uncertainty", "set_clock_transition",
         "set_input_delay", "set_output_delay", "set_input_transition",
         "set_driving_cell", "set_load", "set_max_fanout", "set_max_transition",
         "set_wire_load_model", "set_wire_load_mode", "set_wire_load_selection_group",
         "set_max_capacitance", "set_max_area", "set_dont_use",
         "set_fix_multiple_port_nets",
         "set_false_path", "set_multicycle_path", "set_max_delay", "set_min_delay",
+        "set_case_analysis", "set_disable_timing", "set_switching_activity",
         "group_path",
         "read_sdc",
         // Synthesis & formal
@@ -1397,7 +1399,195 @@ int TclShell::dispatch_command(const std::string& cmd,
         return flush_redir() ? TCL_OK : TCL_ERROR;
     }
 
-    if (cmd == "set_driving_cell" || cmd == "set_min_delay") {
+    if (cmd == "set_driving_cell") {
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "create_generated_clock") {
+        sta::ClockDef gc;
+        gc.is_generated = true;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-name" && i + 1 < args.size()) {
+                gc.name = args[++i];
+            } else if (args[i] == "-master_clock" && i + 1 < args.size()) {
+                gc.master_clock = args[++i];
+            } else if (args[i] == "-source" && i + 1 < args.size()) {
+                auto items = expand_arg_items(args[++i]);
+                if (!items.empty()) gc.source_pin = items.front();
+            } else if (args[i] == "-divide_by" && i + 1 < args.size()) {
+                int v = 1;
+                if (parse_int(args[++i], v) && v >= 1) gc.divide_by = v;
+            } else if (args[i] == "-multiply_by" && i + 1 < args.size()) {
+                int v = 1;
+                if (parse_int(args[++i], v) && v >= 1) gc.multiply_by = v;
+            } else if (args[i] == "-add" || args[i] == "-invert") {
+                continue;
+            } else if (!args[i].empty() && args[i][0] != '-') {
+                for (const auto& p : expand_arg_items(args[i])) gc.port_names.push_back(p);
+            }
+        }
+        if (gc.name.empty() && !gc.port_names.empty()) gc.name = gc.port_names.front();
+        if (gc.name.empty()) return fail("usage: create_generated_clock -name <clk> -source <pin> [-divide_by N] <target>");
+        // Derive period from master clock (by name, source port, or primary clock).
+        const sta::ClockDef* master = nullptr;
+        if (!gc.master_clock.empty()) master = constraints_.find_clock(gc.master_clock);
+        if (!master && !gc.source_pin.empty()) {
+            for (const auto& c : constraints_.clocks) {
+                for (const auto& pn : c.port_names) {
+                    if (pn == gc.source_pin) { master = &c; break; }
+                }
+                if (master) break;
+            }
+        }
+        if (!master && !constraints_.clocks.empty()) master = &constraints_.clocks.front();
+        double base_per = master ? master->period_ns : 1.0;
+        if (master && gc.master_clock.empty()) gc.master_clock = master->name;
+        gc.period_ns = base_per * static_cast<double>(gc.divide_by) / static_cast<double>(gc.multiply_by);
+        if (auto* existing = constraints_.find_clock(gc.name)) {
+            *existing = gc;
+        } else {
+            constraints_.clocks.push_back(gc);
+        }
+        os << "[SDC] create_generated_clock '" << gc.name << "' period=" << gc.period_ns
+           << " ns (master=" << (gc.master_clock.empty() ? "default" : gc.master_clock)
+           << ", div=" << gc.divide_by << ", mul=" << gc.multiply_by << ")\n";
+        last_sta_.reset();
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "set_clock_groups") {
+        sta::ClockGroupDef cg;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-asynchronous") {
+                cg.kind = sta::ClockGroupDef::Kind::Asynchronous;
+            } else if (args[i] == "-logically_exclusive") {
+                cg.kind = sta::ClockGroupDef::Kind::LogicallyExclusive;
+            } else if (args[i] == "-physically_exclusive") {
+                cg.kind = sta::ClockGroupDef::Kind::PhysicallyExclusive;
+            } else if (args[i] == "-group" && i + 1 < args.size()) {
+                auto items = expand_arg_items(args[++i]);
+                if (!items.empty()) cg.groups.push_back(std::move(items));
+            }
+        }
+        if (cg.groups.size() >= 2) {
+            constraints_.clock_groups.push_back(std::move(cg));
+            last_sta_.reset();
+        }
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "set_clock_latency") {
+        double val = 0.0;
+        bool has_val = false;
+        std::vector<std::string> target_clks;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-source" || args[i] == "-max" || args[i] == "-min" ||
+                args[i] == "-rise" || args[i] == "-fall" || args[i] == "-early" || args[i] == "-late") {
+                continue;
+            } else if (!has_val && parse_double(args[i], val)) {
+                has_val = true;
+            } else if (!args[i].empty() && args[i][0] != '-') {
+                for (const auto& s : expand_arg_items(args[i])) target_clks.push_back(s);
+            }
+        }
+        if (!has_val) return fail("usage: set_clock_latency <ns> [clocks]");
+        if (target_clks.empty()) {
+            for (auto& c : constraints_.clocks) c.latency_ns = val;
+        } else {
+            for (const auto& nm : target_clks) {
+                for (auto& c : constraints_.clocks) {
+                    if (sta::sdc_glob_match(nm, c.name)) c.latency_ns = val;
+                }
+            }
+        }
+        last_sta_.reset();
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "set_case_analysis") {
+        if (args.size() < 3) return fail("usage: set_case_analysis <0|1|rising|falling> <ports_or_pins>");
+        uint8_t val = 0;
+        if (args[1] == "1" || args[1] == "one" || args[1] == "high" || args[1] == "rising") val = 1;
+        else if (args[1] == "0" || args[1] == "zero" || args[1] == "low" || args[1] == "falling") val = 0;
+        else return fail("set_case_analysis: expected 0 or 1");
+        uint32_t cnt = 0;
+        for (size_t i = 2; i < args.size(); ++i) {
+            for (const auto& s : expand_arg_items(args[i])) {
+                constraints_.case_analysis[s] = val;
+                ++cnt;
+            }
+        }
+        os << "[SDC] set_case_analysis " << static_cast<int>(val) << " on " << cnt << " target(s)\n";
+        last_sta_.reset();
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "set_disable_timing") {
+        std::string from_pin, to_pin;
+        std::vector<std::string> targets;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-from" && i + 1 < args.size()) from_pin = args[++i];
+            else if (args[i] == "-to" && i + 1 < args.size()) to_pin = args[++i];
+            else if (!args[i].empty() && args[i][0] != '-') {
+                for (const auto& s : expand_arg_items(args[i])) targets.push_back(s);
+            }
+        }
+        if (targets.empty()) return fail("usage: set_disable_timing <cells> [-from pin] [-to pin]");
+        for (const auto& t : targets) {
+            constraints_.disable_timings.push_back({t, from_pin, to_pin});
+        }
+        last_sta_.reset();
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "set_min_delay") {
+        sta::TimingException ex;
+        ex.kind = sta::TimingException::Kind::MinDelay;
+        bool has_val = false;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-from" && i + 1 < args.size()) {
+                for (const auto& s : expand_arg_items(args[++i])) ex.from_patterns.push_back(s);
+            } else if (args[i] == "-to" && i + 1 < args.size()) {
+                for (const auto& s : expand_arg_items(args[++i])) ex.to_patterns.push_back(s);
+            } else if (!has_val && parse_double(args[i], ex.delay_ns)) {
+                has_val = true;
+            }
+        }
+        if (!has_val) return fail("missing min_delay value");
+        constraints_.exceptions.push_back(std::move(ex));
+        last_sta_.reset();
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "set_switching_activity") {
+        double sp = 0.5;
+        double tr = constraints_.default_toggle_rate;
+        std::vector<std::string> targets;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-static_probability" && i + 1 < args.size()) {
+                parse_double(args[++i], sp);
+            } else if (args[i] == "-toggle_rate" && i + 1 < args.size()) {
+                parse_double(args[++i], tr);
+            } else if (args[i] == "-period" && i + 1 < args.size()) {
+                ++i;
+            } else if (!args[i].empty() && args[i][0] != '-') {
+                for (const auto& s : expand_arg_items(args[i])) targets.push_back(s);
+            }
+        }
+        if (targets.empty()) {
+            constraints_.default_toggle_rate = std::max(0.0, tr);
+        } else {
+            for (const auto& t : targets) {
+                constraints_.switching_activity[t] = {sp, std::max(0.0, tr)};
+            }
+        }
         tcl_res = "1";
         return flush_redir() ? TCL_OK : TCL_ERROR;
     }
@@ -1640,7 +1830,9 @@ int TclShell::dispatch_command(const std::string& cmd,
         uint32_t max_paths = 1;
         int sig_digits = 4;
         bool show_nets = false;
+        bool use_pba = false;
         std::string group_filter;
+        std::string delay_type = "max";
         for (size_t i = 1; i < args.size(); ++i) {
             if (args[i] == "-max_paths" && i + 1 < args.size()) {
                 int v = 1;
@@ -1650,16 +1842,35 @@ int TclShell::dispatch_command(const std::string& cmd,
                 if (parse_int(args[++i], v)) sig_digits = v;
             } else if (args[i] == "-group" && i + 1 < args.size()) {
                 group_filter = args[++i];
+            } else if (args[i] == "-delay_type" && i + 1 < args.size()) {
+                delay_type = args[++i];
+            } else if (args[i] == "-pba_mode" && i + 1 < args.size()) {
+                std::string pm = args[++i];
+                if (pm == "path" || pm == "exhaustive") use_pba = true;
             } else if (args[i] == "-nets" || args[i] == "-input_pins") {
                 show_nets = true;
-            } else if (args[i] == "-delay_type" || args[i] == "-path_type" ||
-                       args[i] == "-from" || args[i] == "-to") {
+            } else if (args[i] == "-path_type" || args[i] == "-from" || args[i] == "-to") {
                 if (i + 1 < args.size()) ++i;
             }
         }
-        std::string err_msg;
-        if (!ensure_sta_report(err_msg)) return fail(err_msg);
-        os << last_sta_->format_report_timing(max_paths, sig_digits, show_nets, group_filter);
+        if (use_pba) {
+            if (!has_design_ || !design_.top()) return fail("no current design elaborated");
+            if (!lib_.has_value()) return fail("no Liberty library loaded");
+            sta::StaConfig scfg;
+            scfg.constraints = constraints_;
+            scfg.clock_period_ns = constraints_.effective_clock_period(1.0);
+            scfg.wire_load_model =
+                constraints_.wire_load_model.empty() ? "auto" : constraints_.wire_load_model;
+            scfg.max_paths = std::max<uint32_t>(16, max_paths);
+            scfg.pba_mode = true;
+            auto pba_rep = sta::analyze(*design_.top(), *lib_, scfg);
+            if (!pba_rep.ok) return fail(pba_rep.errors.empty() ? "STA failed" : pba_rep.errors.front());
+            os << pba_rep.format_report_timing(max_paths, sig_digits, show_nets, group_filter, delay_type);
+        } else {
+            std::string err_msg;
+            if (!ensure_sta_report(err_msg)) return fail(err_msg);
+            os << last_sta_->format_report_timing(max_paths, sig_digits, show_nets, group_filter, delay_type);
+        }
         tcl_res = "1";
         return flush_redir() ? TCL_OK : TCL_ERROR;
     }
@@ -1691,9 +1902,17 @@ int TclShell::dispatch_command(const std::string& cmd,
     }
 
     if (cmd == "report_power") {
-        os << "****************************************\n"
-           << "Report : power (not modeled in Neo Synthesizer)\n"
-           << "****************************************\n";
+        bool show_hier = false;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-hierarchy" || args[i] == "-hier") show_hier = true;
+        }
+        std::string err_msg;
+        if (!ensure_sta_report(err_msg)) return fail(err_msg);
+        sta::StaConfig scfg;
+        scfg.constraints = constraints_;
+        scfg.clock_period_ns = constraints_.effective_clock_period(1.0);
+        auto prep = sta::analyze_power(*design_.top(), *lib_, *last_sta_, scfg);
+        os << prep.format_report_power(design_.top()->name, show_hier);
         tcl_res = "1";
         return flush_redir() ? TCL_OK : TCL_ERROR;
     }

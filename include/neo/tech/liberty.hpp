@@ -138,6 +138,27 @@ struct TimingArc {
 
 enum class PinDir : uint8_t { Input, Output, InOut, Internal };
 
+struct PowerArc {
+    std::string related_pin;
+    NldmTable rise_power;
+    NldmTable fall_power;
+
+    /// Average internal switching energy (in raw library power-energy units) per transition.
+    double avg_energy(double load_cap_pf, double input_slew_ns = 0.03) const {
+        double sum = 0.0;
+        int cnt = 0;
+        if (!rise_power.empty()) {
+            sum += std::max(0.0, rise_power.lookup(input_slew_ns, load_cap_pf));
+            ++cnt;
+        }
+        if (!fall_power.empty()) {
+            sum += std::max(0.0, fall_power.lookup(input_slew_ns, load_cap_pf));
+            ++cnt;
+        }
+        return cnt > 0 ? (sum / static_cast<double>(cnt)) : 0.0;
+    }
+};
+
 struct LibertyPin {
     std::string name;
     PinDir direction = PinDir::Input;
@@ -152,6 +173,7 @@ struct LibertyPin {
     std::string function_str;
     std::optional<BoolExpr> function;
     std::vector<TimingArc> timing_arcs;
+    std::vector<PowerArc> internal_powers;
 };
 
 struct LibertyIcgInfo {
@@ -184,6 +206,7 @@ struct LibertyFfInfo {
 struct LibertyCell {
     std::string name;
     double area = 1.0;
+    double leakage_power_w = 0.0; // static leakage power in Watts
     bool dont_use = false;
     bool dont_touch = false;
     bool is_sequential = false;
@@ -239,6 +262,16 @@ struct LibertyCell {
                          int data_rf,
                          double data_slew_ns = 0.03,
                          double clk_slew_ns = 0.02) const;
+    /// Hold constraint time (ns, may be negative in modern CMOS libraries).
+    double hold_time_rf(const std::string& pin_name,
+                        int data_rf,
+                        double data_slew_ns = 0.03,
+                        double clk_slew_ns = 0.02) const;
+    /// Average internal switching energy (Joules per transition) on `out_pin` (or primary output).
+    double internal_energy_j(const std::string& out_pin,
+                             double load_cap_pf,
+                             double input_slew_ns,
+                             double energy_scale_to_j) const;
 };
 
 struct FaCellInfo {
@@ -287,9 +320,13 @@ struct WireLoadSelection {
 class LibertyLibrary {
 public:
     std::string name;
-    double time_scale_to_ns  = 1.0;
-    double cap_scale_to_pf   = 1.0;
-    double res_scale_to_kohm = 1.0;
+    double time_scale_to_ns    = 1.0;
+    double cap_scale_to_pf     = 1.0;
+    double res_scale_to_kohm   = 1.0;
+    double nom_voltage_v       = 1.0;  // nominal supply voltage Vdd (Volts)
+    double leakage_scale_to_w  = 1e-9; // leakage_power_unit -> Watts (default 1nW)
+    /// Liberty internal_power table energy unit in Joules (cap_unit * 1V^2: 1fJ for fF libs, 1pJ for pF libs).
+    double power_energy_scale_to_j() const { return cap_scale_to_pf * 1e-12; }
     WireTreeType default_tree_type = WireTreeType::Balanced;
     std::string default_wire_load;
     std::string default_wire_load_mode;

@@ -34,7 +34,33 @@ struct ClockDef {
     std::vector<std::string> port_names;
     double uncertainty_setup_ns = 0.0;
     double uncertainty_hold_ns  = 0.0;
+    double latency_ns           = 0.0;
+    double rise_edge_ns         = 0.0;
+    double fall_edge_ns         = -1.0; // < 0 => 50% duty cycle (period_ns * 0.5)
     std::optional<double> transition_ns;
+    // Generated clock fields (create_generated_clock)
+    bool is_generated           = false;
+    std::string master_clock;
+    std::string source_pin;
+    int divide_by               = 1;
+    int multiply_by             = 1;
+};
+
+struct ClockGroupDef {
+    enum class Kind : uint8_t { Asynchronous, LogicallyExclusive, PhysicallyExclusive };
+    Kind kind = Kind::Asynchronous;
+    std::vector<std::vector<std::string>> groups;
+};
+
+struct DisableTiming {
+    std::string cell_pattern;
+    std::string from_pin; // empty => any input pin
+    std::string to_pin;   // empty => any output pin
+};
+
+struct SwitchingActivity {
+    double static_prob = 0.5;
+    double toggle_rate = 0.2; // toggles per clock cycle
 };
 
 struct PortConstraint {
@@ -48,7 +74,7 @@ struct PortConstraint {
 };
 
 struct TimingException {
-    enum class Kind : uint8_t { FalsePath, MulticycleSetup, MulticycleHold, MaxDelay };
+    enum class Kind : uint8_t { FalsePath, MulticycleSetup, MulticycleHold, MaxDelay, MinDelay };
     Kind kind = Kind::FalsePath;
     std::vector<std::string> from_patterns;
     std::vector<std::string> to_patterns;
@@ -74,9 +100,14 @@ struct ResolvedPathGroup {
 /// Collected SDC timing and design-rule constraints.
 struct TimingConstraints {
     std::vector<ClockDef> clocks;
+    std::vector<ClockGroupDef> clock_groups;
     std::unordered_map<std::string, PortConstraint> ports;
     std::vector<TimingException> exceptions;
     std::vector<PathGroupDef> path_groups;
+    std::unordered_map<std::string, uint8_t> case_analysis; // port/pin -> 0 or 1
+    std::vector<DisableTiming> disable_timings;
+    std::unordered_map<std::string, SwitchingActivity> switching_activity;
+    double default_toggle_rate = 0.2; // Synopsys DC default 0.2 toggles/cycle
 
     std::optional<uint32_t> max_fanout;
     std::optional<double> max_transition_ns;
@@ -95,16 +126,33 @@ struct TimingConstraints {
 
     double effective_clock_period(double fallback_ns, const std::string& clock_name = "") const;
     double effective_setup_uncertainty(const std::string& clock_name = "") const;
+    double effective_hold_uncertainty(const std::string& clock_name = "") const;
     double effective_clock_slew(double fallback_ns, const std::string& clock_name = "") const;
+    double effective_clock_latency(const std::string& clock_name = "") const;
+    std::string port_clock(const std::string& port_name) const;
+    bool are_clocks_exclusive(const std::string& clk_a, const std::string& clk_b) const;
+    /// Exact synchronous launch -> capture setup window (ns) between two clocks (including latencies).
+    double setup_capture_window(const std::string& launch_clk,
+                                const std::string& capture_clk,
+                                int multicycle,
+                                double fallback_period_ns) const;
 
     double input_delay_max(const std::string& port_name, double fallback_ns) const;
+    double input_delay_min(const std::string& port_name, double fallback_ns) const;
     double output_delay_max(const std::string& port_name, double fallback_ns) const;
+    double output_delay_min(const std::string& port_name, double fallback_ns) const;
     double input_slew(const std::string& port_name, double fallback_ns) const;
     double output_load(const std::string& port_name, double fallback_pf) const;
 
     bool is_false_path(const std::string& from_name, const std::string& to_name) const;
+    bool is_arc_disabled(const std::string& cell_name,
+                         const std::string& from_pin,
+                         const std::string& to_pin) const;
     int setup_multicycle(const std::string& from_name, const std::string& to_name) const;
+    int hold_multicycle(const std::string& from_name, const std::string& to_name) const;
     std::optional<double> max_delay_override(const std::string& from_name,
+                                             const std::string& to_name) const;
+    std::optional<double> min_delay_override(const std::string& from_name,
                                              const std::string& to_name) const;
     ResolvedPathGroup resolve_path_group(const std::string& from_name,
                                          const std::string& to_name,

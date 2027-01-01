@@ -15,6 +15,7 @@
 
 #include "test_framework.hpp"
 
+#include "neo/sta/incremental_sta.hpp"
 #include "neo/tcl/tcl_shell.hpp"
 
 #include <arpa/inet.h>
@@ -373,5 +374,201 @@ NEO_TEST(dual_tag_sta_prevents_in2reg_shadowing_reg2reg) {
     NEO_EXPECT(out.str().find("Timing Path Group 'reg2reg'") != std::string::npos);
     NEO_EXPECT(out.str().find("Path Group: reg2reg") != std::string::npos);
     NEO_EXPECT(out.str().find("Path Group: in2reg") != std::string::npos);
+}
+
+NEO_TEST(sta_case_analysis_disable_timing_and_sdc_roundtrip) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    namespace fs = std::filesystem;
+    const fs::path sv_path = fs::temp_directory_path() / "neo_test_case_analysis.sv";
+    const fs::path sdc_out = fs::temp_directory_path() / "neo_test_case_analysis.sdc";
+    fs::remove(sdc_out);
+    {
+        std::ofstream ofs(sv_path);
+        ofs << "module case_mux_demo(\n"
+            << "  input  logic clk,\n"
+            << "  input  logic test_mode,\n"
+            << "  input  logic fast_in,\n"
+            << "  input  logic slow_test_in,\n"
+            << "  output logic y_out\n"
+            << ");\n"
+            << "  logic mux_y, r;\n"
+            << "  assign mux_y = test_mode ? slow_test_in : fast_in;\n"
+            << "  always_ff @(posedge clk) r <= mux_y;\n"
+            << "  assign y_out = r;\n"
+            << "endmodule\n";
+    }
+
+    // Without case_analysis, slow_test_in (1.20ns) dominates arrival.
+    std::ostringstream out1, err1;
+    tcl::TclShell sh1(&out1, &err1);
+    std::ostringstream sc1;
+    sc1 << "read_liberty {" << lib_path << "}\n"
+        << "analyze -format sverilog {" << sv_path.string() << "}\n"
+        << "elaborate case_mux_demo\n"
+        << "create_clock -name clk -period 2.00 [get_ports clk]\n"
+        << "set_input_delay 0.10 -max -clock clk [get_ports {fast_in test_mode}]\n"
+        << "set_input_delay 1.20 -max -clock clk [get_ports slow_test_in]\n"
+        << "set_output_delay 0.10 -max -clock clk [get_ports y_out]\n"
+        << "compile\n"
+        << "report_timing -max_paths 1\n";
+    auto r1 = sh1.eval(sc1.str());
+    NEO_EXPECT(r1.ok);
+    const double slack_unconstrained = sh1.last_sta_report()->min_slack_ns;
+
+    // With set_case_analysis 0 on test_mode, slow_test_in is pruned and slack improves dramatically.
+    std::ostringstream sc2;
+    sc2 << "set_case_analysis 0 [get_ports test_mode]\n"
+        << "set_disable_timing *_dummy_cell_* -from A -to Z\n"
+        << "report_timing -max_paths 1\n"
+        << "write_sdc {" << sdc_out.string() << "}\n";
+    auto r2 = sh1.eval(sc2.str());
+    NEO_EXPECT(r2.ok);
+    NEO_EXPECT(sh1.last_sta_report()->case_constant_nets > 0);
+    NEO_EXPECT(sh1.last_sta_report()->min_slack_ns > slack_unconstrained + 0.50);
+
+    // Round-trip set_case_analysis and set_disable_timing via write_sdc -> read_sdc.
+    std::ostringstream out3, err3;
+    tcl::TclShell sh3(&out3, &err3);
+    std::ostringstream sc3;
+    sc3 << "read_liberty {" << lib_path << "}\n"
+        << "analyze -format sverilog {" << sv_path.string() << "}\n"
+        << "elaborate case_mux_demo\n"
+        << "read_sdc {" << sdc_out.string() << "}\n";
+    auto r3 = sh3.eval(sc3.str());
+    NEO_EXPECT(r3.ok);
+    NEO_EXPECT(sh3.constraints().case_analysis.count("test_mode") == 1);
+    NEO_EXPECT(sh3.constraints().disable_timings.size() == 1);
+    fs::remove(sv_path);
+    fs::remove(sdc_out);
+}
+
+NEO_TEST(sta_hold_timing_pba_and_power_reporting) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/hier_alu_acc.sv";
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path << "}\n"
+       << "analyze -format sverilog {" << rtl_path << "}\n"
+       << "elaborate alu_acc\n"
+       << "create_clock -name clk -period 2.00 [get_ports clk]\n"
+       << "set_clock_uncertainty -setup 0.05 [get_clocks clk]\n"
+       << "set_clock_uncertainty -hold 0.02 [get_clocks clk]\n"
+       << "set_input_delay 0.20 -max -clock clk [remove_from_collection [all_inputs] [get_ports clk]]\n"
+       << "set_output_delay 0.20 -max -clock clk [all_outputs]\n"
+       << "set_switching_activity -toggle_rate 0.25\n"
+       << "compile\n"
+       << "report_qor\n"
+       << "report_timing -delay_type min -max_paths 2\n"
+       << "report_timing -delay_type max -pba_mode path -max_paths 2\n"
+       << "report_power -hierarchy\n";
+    auto res = sh.eval(sc.str());
+    NEO_EXPECT(res.ok);
+    NEO_EXPECT(out.str().find("Worst Hold Slack:") != std::string::npos);
+    NEO_EXPECT(out.str().find("Path Type:  min") != std::string::npos);
+    NEO_EXPECT(out.str().find("[PBA]") != std::string::npos);
+    NEO_EXPECT(out.str().find("pba slack recovery (vs GBA)") != std::string::npos);
+    NEO_EXPECT(out.str().find("Switching Power") != std::string::npos);
+    NEO_EXPECT(out.str().find("Total Power") != std::string::npos);
+    NEO_EXPECT(sh.last_sta_report().has_value());
+    NEO_EXPECT(!sh.last_sta_report()->hold_top_paths.empty());
+}
+
+NEO_TEST(sta_multiclock_generated_clock_and_clock_groups) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    namespace fs = std::filesystem;
+    const fs::path sv_path = fs::temp_directory_path() / "neo_test_multiclk.sv";
+    {
+        std::ofstream ofs(sv_path);
+        ofs << "module multiclk_demo(\n"
+            << "  input  logic clk_fast,\n"
+            << "  input  logic clk_slow,\n"
+            << "  input  logic d_in,\n"
+            << "  output logic q_out\n"
+            << ");\n"
+            << "  logic r_fast, r_slow;\n"
+            << "  always_ff @(posedge clk_fast) r_fast <= d_in;\n"
+            << "  always_ff @(posedge clk_slow) r_slow <= r_fast ^ d_in;\n"
+            << "  assign q_out = r_slow;\n"
+            << "endmodule\n";
+    }
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path << "}\n"
+       << "analyze -format sverilog {" << sv_path.string() << "}\n"
+       << "elaborate multiclk_demo\n"
+       << "create_clock -name clk_fast -period 2.00 [get_ports clk_fast]\n"
+       << "create_generated_clock -name clk_slow -source [get_ports clk_fast] -divide_by 2 [get_ports clk_slow]\n"
+       << "set_clock_latency 0.15 [get_clocks clk_slow]\n"
+       << "set_input_delay 0.10 -max -clock clk_fast [get_ports d_in]\n"
+       << "set_output_delay 0.10 -max -clock clk_slow [get_ports q_out]\n"
+       << "compile\n"
+       << "report_timing -group reg2reg -max_paths 2\n";
+    auto r1 = sh.eval(sc.str());
+    NEO_EXPECT(r1.ok);
+    NEO_EXPECT(sh.last_sta_report()->num_clocks == 2);
+    // Synchronous CDC from clk_fast -> clk_slow must be detected in reg2reg.
+    NEO_EXPECT(sh.last_sta_report()->find_path_group("reg2reg") != nullptr);
+    NEO_EXPECT(out.str().find("Launch Clk: clk_fast -> Capture Clk: clk_slow") != std::string::npos);
+
+    // Declaring clk_fast and clk_slow asynchronous must cleanly exclude the CDC reg2reg path.
+    auto r2 = sh.eval("set_clock_groups -asynchronous -group {clk_fast} -group {clk_slow}\nreport_qor\n");
+    NEO_EXPECT(r2.ok);
+    NEO_EXPECT(sh.last_sta_report()->find_path_group("reg2reg") == nullptr);
+    fs::remove(sv_path);
+}
+
+NEO_TEST(incremental_sta_matches_full_sta_on_cell_sizing) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/hier_alu_acc.sv";
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path << "}\n"
+       << "analyze -format sverilog {" << rtl_path << "}\n"
+       << "elaborate alu_acc\n"
+       << "create_clock -name clk -period 1.50 [get_ports clk]\n"
+       << "set_input_delay 0.10 -max -clock clk [remove_from_collection [all_inputs] [get_ports clk]]\n"
+       << "set_output_delay 0.10 -max -clock clk [all_outputs]\n"
+       << "compile\n";
+    auto res = sh.eval(sc.str());
+    NEO_EXPECT(res.ok);
+
+    ir::Module& mod = *sh.design().top();
+    const tech::LibertyLibrary& lib = *sh.library();
+    sta::StaConfig scfg;
+    scfg.constraints = sh.constraints();
+    scfg.clock_period_ns = 1.50;
+    scfg.wire_load_model = "none";
+
+    auto full_before = sta::analyze(mod, lib, scfg);
+    sta::IncrementalSta inc(mod, lib, scfg);
+    NEO_EXPECT(std::abs(inc.min_slack_ns() - full_before.min_slack_ns) < 1e-4);
+
+    // Find a combinational cell with a functionally equivalent alternate drive strength and resize it.
+    bool tested_resize = false;
+    for (ir::CellId cid = 0; cid < mod.cells.size(); ++cid) {
+        if (mod.cells[cid].kind != ir::CellKind::TargetCell) continue;
+        const auto* lc = lib.find_cell(mod.cells[cid].type_name);
+        if (!lc || lc->is_sequential) continue;
+        auto eqs = lib.equivalent_cells(*lc);
+        for (const auto* alt : eqs) {
+            if (alt->name != lc->name) {
+                mod.cells[cid].type_name = alt->name;
+                inc.update_cell_type(cid, alt->name);
+                auto full_after = sta::analyze(mod, lib, scfg);
+                NEO_EXPECT(std::abs(inc.min_slack_ns() - full_after.min_slack_ns) < 1e-4);
+                NEO_EXPECT(inc.last_forward_visited() > 0);
+                tested_resize = true;
+                break;
+            }
+        }
+        if (tested_resize) break;
+    }
+    NEO_EXPECT(tested_resize);
 }
 #endif
