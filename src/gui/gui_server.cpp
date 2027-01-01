@@ -765,6 +765,83 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
         }
     }
 
+    // Propagate driver/sink maps across module continuous assignments so primary ports
+    // aliased through internal wires resolve cleanly to their driving/receiving cells.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& conn : mod->connections) {
+            auto lbits = conn.lhs.to_bits();
+            auto rbits = conn.rhs.to_bits();
+            size_t n = std::min(lbits.size(), rbits.size());
+            for (size_t k = 0; k < n; ++k) {
+                if (lbits[k].is_const() || rbits[k].is_const()) continue;
+                uint64_t lk = bit_key(*lbits[k].wire, lbits[k].offset);
+                uint64_t rk = bit_key(*rbits[k].wire, rbits[k].offset);
+                auto dit = bit_driver.find(rk);
+                if (dit != bit_driver.end() && !bit_driver.count(lk)) bit_driver[lk] = dit->second;
+                auto sit = bit_sinks.find(lk);
+                if (sit != bit_sinks.end()) {
+                    auto& dst = bit_sinks[rk];
+                    for (uint32_t sc : sit->second) dst.push_back(sc);
+                }
+            }
+        }
+    }
+
+    // Index primary input/output port bits for In-to-Reg / Reg-to-Out schematic port pins.
+    struct PortPinInfo {
+        std::string name;
+        bool is_output = false;
+        uint64_t bit_k = 0;
+    };
+    std::unordered_map<std::string, PortPinInfo> port_by_name;
+    std::unordered_map<uint64_t, PortPinInfo> port_by_bit;
+    for (const auto& w : mod->wires) {
+        if (!w.is_port()) continue;
+        bool is_out = (w.port_dir == ir::PortDir::Output || w.port_dir == ir::PortDir::InOut);
+        bool is_in  = (w.port_dir == ir::PortDir::Input);
+        if (!is_out && !is_in) continue;
+        for (uint32_t b = 0; b < w.width; ++b) {
+            std::string pnm = (w.width == 1) ? w.name : (w.name + "[" + std::to_string(b) + "]");
+            uint64_t bk = bit_key(w.id, b);
+            PortPinInfo info{pnm, is_out, bk};
+            port_by_name[pnm] = info;
+            port_by_bit[bk] = info;
+        }
+    }
+
+    struct ConePortNode {
+        std::string name;
+        bool is_output = false;
+        uint64_t bit_k = 0;
+        bool on_path = false;
+        double slack = 999.0;
+        double arrival = 0.0;
+    };
+    std::vector<ConePortNode> port_nodes;
+    std::unordered_set<uint64_t> added_port_bits;
+    auto add_port_node = [&](const PortPinInfo& info, bool on_path, double slack, double arr) {
+        if (!added_port_bits.insert(info.bit_k).second) {
+            for (auto& pn : port_nodes) {
+                if (pn.bit_k == info.bit_k && on_path) {
+                    pn.on_path = true;
+                    pn.slack = slack;
+                    pn.arrival = arr;
+                }
+            }
+            return;
+        }
+        port_nodes.push_back({info.name, info.is_output, info.bit_k, on_path, slack, arr});
+    };
+    auto find_port_by_name = [&](const std::string& nm) -> const PortPinInfo* {
+        auto it = port_by_name.find(nm);
+        if (it != port_by_name.end()) return &it->second;
+        if (nm.size() > 3 && nm.compare(nm.size() - 3, 3, "[0]") == 0) {
+            auto it2 = port_by_name.find(nm.substr(0, nm.size() - 3));
+            if (it2 != port_by_name.end()) return &it2->second;
+        }
+        return nullptr;
+    };
+
     // Seed cells from critical path or searched cell name.
     std::unordered_set<uint32_t> selected;
     std::unordered_set<uint32_t> on_path_cells;
@@ -803,9 +880,17 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
                 path_order.push_back(it->second);
             }
         };
-        add_name(tp.startpoint);
+        if (const auto* pi = find_port_by_name(tp.startpoint)) {
+            add_port_node(*pi, true, tp.slack_ns, 0.0);
+        } else {
+            add_name(tp.startpoint);
+        }
         for (const auto& st : tp.steps) add_name(st.cell_name);
-        add_name(tp.endpoint);
+        if (const auto* po = find_port_by_name(tp.endpoint)) {
+            add_port_node(*po, true, tp.slack_ns, tp.data_arrival_ns);
+        } else {
+            add_name(tp.endpoint);
+        }
         // For critical path views, default to depth=1 neighbor context so side loads/inputs show cleanly.
         if (depth > 1 && selected.size() > 12) depth = 1;
     }
@@ -855,11 +940,46 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
         frontier = std::move(next_f);
     }
 
-    // Build subgraph edges among selected cells.
+    // Build subgraph edges among selected cells + attached primary ports.
     std::vector<uint32_t> sel_vec(selected.begin(), selected.end());
     std::sort(sel_vec.begin(), sel_vec.end());
     std::unordered_map<uint32_t, int> cell_to_node;
     for (size_t i = 0; i < sel_vec.size(); ++i) cell_to_node[sel_vec[i]] = static_cast<int>(i);
+
+    // Also attach directly connected non-clock/reset primary output/input ports (capped at 16)
+    // so boundary cells clearly display their chip I/O connections.
+    auto is_global_ctrl_port = [](const std::string& nm) {
+        std::string lo = nm;
+        for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return lo == "clock" || lo == "clk" || lo == "reset" || lo == "rst" || lo == "rst_n" ||
+               lo == "resetn" || lo == "aresetn";
+    };
+    constexpr size_t kMaxExtraPorts = 16;
+    size_t extra_ports = 0;
+    for (uint32_t ci : sel_vec) {
+        if (extra_ports >= kMaxExtraPorts) break;
+        const auto& c = mod->cells[ci];
+        for (const auto& [pname, sig] : c.ports) {
+            bool is_out = is_cell_output_port(c, pname, ctx_.library);
+            for (const auto& b : sig.to_bits()) {
+                if (b.is_const()) continue;
+                uint64_t k = bit_key(*b.wire, b.offset);
+                auto pit = port_by_bit.find(k);
+                if (pit == port_by_bit.end()) continue;
+                if (pit->second.is_output != is_out) continue;
+                if (!pit->second.is_output && is_global_ctrl_port(pit->second.name)) continue;
+                if (!added_port_bits.count(k) && extra_ports < kMaxExtraPorts) {
+                    double slk = (rep && ci < rep->cell_slack.size()) ? rep->cell_slack[ci] : 999.0;
+                    double arr = (rep && ci < rep->cell_arrival.size()) ? rep->cell_arrival[ci] : 0.0;
+                    add_port_node(pit->second, false, slk, arr);
+                    extra_ports++;
+                }
+            }
+        }
+    }
+
+    const size_t cell_count = sel_vec.size();
+    const size_t total_nodes = cell_count + port_nodes.size();
 
     struct SubEdge {
         int src;
@@ -869,11 +989,11 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
     };
     std::vector<SubEdge> edges;
     std::set<std::pair<int, int>> edge_seen;
-    std::vector<std::vector<int>> adj(sel_vec.size());
-    std::vector<std::vector<int>> radj(sel_vec.size());
-    std::vector<int> indeg(sel_vec.size(), 0);
+    std::vector<std::vector<int>> adj(total_nodes);
+    std::vector<std::vector<int>> radj(total_nodes);
+    std::vector<int> indeg(total_nodes, 0);
 
-    for (size_t i = 0; i < sel_vec.size(); ++i) {
+    for (size_t i = 0; i < cell_count; ++i) {
         uint32_t ci = sel_vec[i];
         const auto& c = mod->cells[ci];
         for (const auto& [pname, sig] : c.ports) {
@@ -903,13 +1023,59 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
         }
     }
 
+    // Wire primary input/output port nodes to their connected cone cells.
+    for (size_t pi = 0; pi < port_nodes.size(); ++pi) {
+        const auto& pn = port_nodes[pi];
+        int pnode = static_cast<int>(cell_count + pi);
+        if (!pn.is_output) {
+            auto sit = bit_sinks.find(pn.bit_k);
+            if (sit != bit_sinks.end()) {
+                for (uint32_t sc : sit->second) {
+                    auto nit = cell_to_node.find(sc);
+                    if (nit == cell_to_node.end()) continue;
+                    int v = nit->second;
+                    if (!edge_seen.insert({pnode, v}).second) continue;
+                    bool onp = pn.on_path && on_path_cells.count(sc);
+                    edges.push_back({pnode, v, pn.name, onp});
+                    adj[pnode].push_back(v);
+                    radj[v].push_back(pnode);
+                    indeg[v]++;
+                }
+            }
+        } else {
+            int drv_node = -1;
+            uint32_t drv_ci = 0;
+            auto dit = bit_driver.find(pn.bit_k);
+            if (dit != bit_driver.end()) {
+                auto nit = cell_to_node.find(dit->second);
+                if (nit != cell_to_node.end()) {
+                    drv_node = nit->second;
+                    drv_ci = dit->second;
+                }
+            }
+            if (drv_node < 0 && pn.on_path && !path_order.empty()) {
+                auto nit = cell_to_node.find(path_order.back());
+                if (nit != cell_to_node.end()) {
+                    drv_node = nit->second;
+                    drv_ci = path_order.back();
+                }
+            }
+            if (drv_node >= 0 && edge_seen.insert({drv_node, pnode}).second) {
+                bool onp = pn.on_path && on_path_cells.count(drv_ci);
+                edges.push_back({drv_node, pnode, pn.name, onp});
+                adj[drv_node].push_back(pnode);
+                radj[pnode].push_back(drv_node);
+                indeg[pnode]++;
+            }
+        }
+    }
+
     // Left-to-right Sugiyama topological layering (Kahn's longest-path rank).
-    std::vector<int> level(sel_vec.size(), 0);
+    std::vector<int> level(total_nodes, 0);
     std::queue<int> q;
-    for (size_t i = 0; i < sel_vec.size(); ++i) {
+    for (size_t i = 0; i < total_nodes; ++i) {
         if (indeg[i] == 0) q.push(static_cast<int>(i));
     }
-    std::vector<int> visited_cnt(sel_vec.size(), 0);
     while (!q.empty()) {
         int u = q.front();
         q.pop();
@@ -923,11 +1089,11 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
     int max_lvl = 0;
     for (int l : level) max_lvl = std::max(max_lvl, l);
     std::vector<std::vector<int>> layers(static_cast<size_t>(max_lvl) + 1);
-    for (size_t i = 0; i < sel_vec.size(); ++i) {
+    for (size_t i = 0; i < total_nodes; ++i) {
         layers[static_cast<size_t>(level[i])].push_back(static_cast<int>(i));
     }
     // Put on-path nodes vertically centered and sort neighbors by predecessor barycenter.
-    std::vector<double> order_pos(sel_vec.size(), 0.0);
+    std::vector<double> order_pos(total_nodes, 0.0);
     auto update_pos = [&]() {
         for (const auto& ly : layers) {
             for (size_t r = 0; r < ly.size(); ++r) order_pos[ly[r]] = static_cast<double>(r);
@@ -954,7 +1120,7 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
     const float row_pitch = 88.0f;
     const float box_w = 152.0f;
     const float box_h = 46.0f;
-    std::vector<float> nx(sel_vec.size(), 0.0f), ny(sel_vec.size(), 0.0f);
+    std::vector<float> nx(total_nodes, 0.0f), ny(total_nodes, 0.0f);
     for (size_t l = 0; l < layers.size(); ++l) {
         const auto& ly = layers[l];
         float total_h = static_cast<float>(ly.size()) * row_pitch;
@@ -968,7 +1134,7 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
 
     std::ostringstream oss;
     oss << "{\"title\":\"" << json_escape(title) << "\",\"nodes\":[";
-    for (size_t i = 0; i < sel_vec.size(); ++i) {
+    for (size_t i = 0; i < cell_count; ++i) {
         uint32_t ci = sel_vec[i];
         const auto& c = mod->cells[ci];
         uint8_t cat = classify_cell(c, ctx_.library);
@@ -996,6 +1162,28 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
             << ",\"slew\":" << json_num(slew)
             << ",\"load\":" << json_num(load)
             << ",\"on_path\":" << (on_path_cells.count(ci) ? "true" : "false")
+            << "}";
+    }
+    for (size_t pi = 0; pi < port_nodes.size(); ++pi) {
+        const auto& pn = port_nodes[pi];
+        size_t nid = cell_count + pi;
+        if (nid > 0) oss << ",";
+        double slk = (std::isfinite(pn.slack) && std::abs(pn.slack) <= 1e5) ? pn.slack : 999.0;
+        oss << "{\"id\":" << nid
+            << ",\"cell_id\":-1"
+            << ",\"name\":\"" << json_escape(pn.name) << "\""
+            << ",\"type\":\"" << (pn.is_output ? "OUT PORT" : "IN PORT") << "\""
+            << ",\"cat\":" << (pn.is_output ? 4 : 3)
+            << ",\"vt\":\"PORT\""
+            << ",\"x\":" << json_num(nx[nid])
+            << ",\"y\":" << json_num(ny[nid])
+            << ",\"w\":" << json_num(box_w)
+            << ",\"h\":" << json_num(box_h)
+            << ",\"level\":" << level[nid]
+            << ",\"slack\":" << json_num(slk)
+            << ",\"arrival\":" << json_num(pn.arrival)
+            << ",\"delay\":0,\"slew\":0,\"load\":0"
+            << ",\"on_path\":" << (pn.on_path ? "true" : "false")
             << "}";
     }
     oss << "],\"edges\":[";

@@ -202,6 +202,8 @@
   //     6 = AOI / OAI / AO / OA (compound bevelled gate)
   //     7 = FA / HA    (octagonal arithmetic block)
   //     8 = MACRO/SRAM (double-bordered memory block)
+  //     9 = IN PORT    (EDA primary input port pentagon flag)
+  //    10 = OUT PORT   (EDA primary output port pentagon flag)
   //   bit 4 (+16): output inversion bubble (NAND, NOR, XNOR, INV, AOI, OAI, MUXN)
   //   bit 5 (+32): on critical path (bright orange glow stroke)
   const rectVS = `#version 300 es
@@ -226,6 +228,7 @@
 
     vec3 mapColor(float t, int mode) {
       if (mode == 1) {
+        if (t > 1.2) return vec3(0.06, 0.78, 0.85);
         if (t < 0.25) return vec3(0.14, 0.52, 0.85);
         if (t < 0.75) return vec3(0.58, 0.36, 0.92);
         return vec3(0.95, 0.62, 0.08);
@@ -333,6 +336,17 @@
       return max(dBox, dDiag);
     }
 
+    // Classic EDA Primary Port pentagon flag: flat left [xL..xS], pointed right tip at (xR, 0)
+    float sdPortFlag(vec2 p, float xL, float xS, float xR, float hh) {
+      float dxL = xL - p.x;
+      float dxR = p.x - xR;
+      float dy  = abs(p.y) - hh;
+      // Right diagonal edges from (xS, +-hh) to (xR, 0)
+      vec2 n = normalize(vec2(hh, xR - xS));
+      float dDiag = dot(vec2(p.x - xS, abs(p.y) - hh), n);
+      return max(max(dxL, dxR), max(dy, dDiag));
+    }
+
     void main() {
       if (uUseShapes == 0) {
         outColor = vec4(vColor, 1.0);
@@ -407,24 +421,40 @@
         dBody = sdOctBox(p, vec2(halfW - 0.14, 0.43), 0.22);
         extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.20), vec2(-halfW + 0.14, -0.20)));
         extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.20), vec2(-halfW + 0.14,  0.20)));
-      } else {
+      } else if (shapeId == 8) {
         // SRAM / Macro: double-bordered block
         dBody = sdBox(p, vec2(halfW - 0.10, 0.44));
         float dInner = abs(sdBox(p, vec2(halfW - 0.19, 0.36)));
         extraStroke = min(extraStroke, dInner);
+      } else if (shapeId == 9) {
+        // Primary Input Port: EDA pentagon flag pointing right into the wire stub
+        float pL = -halfW + 0.06;
+        float pR =  halfW - 0.16;
+        float pS =  pR - 0.34;
+        dBody = sdPortFlag(p, pL, pS, pR, 0.36);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(pR, 0.0), vec2(halfW, 0.0)));
+      } else {
+        // Primary Output Port (shapeId == 10): wire stub entering left + pentagon flag pointing right out
+        float pL = -halfW + 0.16;
+        float pR =  halfW - 0.06;
+        float pS =  pR - 0.34;
+        dBody = sdPortFlag(p, pL, pS, pR, 0.36);
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, 0.0), vec2(pL, 0.0)));
       }
 
-      // Output lead stub & optional inversion bubble
+      // Output lead stub & optional inversion bubble (not needed for port flags which draw their own stub)
       float bubbleR = 0.105;
       float dBubbleFill = 1.0;
       float dBubbleRing = 1.0;
-      if (hasBubble) {
-        vec2 bc = vec2(xR + bubbleR + 0.01, 0.0);
-        dBubbleFill = length(p - bc) - bubbleR;
-        dBubbleRing = abs(dBubbleFill);
-        extraStroke = min(extraStroke, sdSegment(p, vec2(bc.x + bubbleR, 0.0), vec2(halfW, 0.0)));
-      } else {
-        extraStroke = min(extraStroke, sdSegment(p, vec2(xR, 0.0), vec2(halfW, 0.0)));
+      if (shapeId < 9) {
+        if (hasBubble) {
+          vec2 bc = vec2(xR + bubbleR + 0.01, 0.0);
+          dBubbleFill = length(p - bc) - bubbleR;
+          dBubbleRing = abs(dBubbleFill);
+          extraStroke = min(extraStroke, sdSegment(p, vec2(bc.x + bubbleR, 0.0), vec2(halfW, 0.0)));
+        } else {
+          extraStroke = min(extraStroke, sdSegment(p, vec2(xR, 0.0), vec2(halfW, 0.0)));
+        }
       }
 
       float strokeW = onPath ? 0.042 : 0.026;
@@ -497,7 +527,11 @@
     const u = (typeName || '').toUpperCase().replace(/^SC28_/, '').replace(/^\$_/, '');
     let shape = 6; // default compound box
     let bubble = false;
-    if (cat === 2 || u.includes('FAKERAM') || u.includes('SRAM')) {
+    if (cat === 3 || u === 'IN PORT') {
+      shape = 9; bubble = false;
+    } else if (cat === 4 || u === 'OUT PORT') {
+      shape = 10; bubble = false;
+    } else if (cat === 2 || u.includes('FAKERAM') || u.includes('SRAM')) {
       shape = 8; bubble = false;
     } else if (cat === 1 || /^(DFF|SDFF|ADFF|DFQ|DFK|DFC|DFN|LHQ|LATCH|DLH|CLKGATE|CKLNQ|ICG)/.test(u)) {
       shape = 5; bubble = false;
@@ -661,7 +695,7 @@
       instData[i * 5 + 3] = n.h;
       let colVal = 0.7;
       if (state.colorMode === 'type') {
-        colVal = n.cat / 2.0;
+        colVal = n.cat >= 3 ? 1.5 : (n.cat / 2.0);
       } else if (state.colorMode === 'hier') {
         colVal = n.vt === 'ULVT' ? 0.05 : (n.vt === 'LVT' ? 0.25 : (n.vt === 'HVT' ? 0.75 : 0.5));
       } else {
@@ -715,7 +749,8 @@
       leg.innerHTML =
         '<span><i class="swatch" style="background:#2485d9"></i>Combinational</span>' +
         '<span><i class="swatch" style="background:#945ceb"></i>Sequential / ICG</span>' +
-        '<span><i class="swatch" style="background:#f29e14"></i>SRAM / Macro</span>';
+        '<span><i class="swatch" style="background:#f29e14"></i>SRAM / Macro</span>' +
+        '<span><i class="swatch" style="background:#0fc7d9"></i>Primary Port</span>';
     } else if (state.colorMode === 'hier') {
       leg.innerHTML = state.mode === 'overview'
         ? '<span><i class="swatch" style="background:#38bdf8"></i>Color = Module Hierarchy Region (click any cell to open its cone)</span>'
@@ -771,17 +806,20 @@
           hud.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
           hud.fillStyle = '#f8fafc';
           hud.textAlign = 'center';
-          const xFrac = n._shapeId === 3 ? 0.38 : (n._hasBubble ? 0.42 : 0.48);
+          const isPort = (n._shapeId === 9 || n._shapeId === 10);
+          const xFrac = isPort ? 0.44 : (n._shapeId === 3 ? 0.38 : (n._hasBubble ? 0.42 : 0.48));
           const cx = tl.x + rw * xFrac;
-          const cy = tl.y + rh * 0.55;
+          const cy = tl.y + rh * 0.56;
           const maxChars = Math.max(5, Math.floor((rw * 0.72) / (fs * 0.60)));
-          hud.fillText(n.type.slice(0, maxChars), cx, cy);
-          if (zoom > 0.55) {
-            const fs2 = Math.max(8, fs - 1.5);
-            hud.font = `500 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-            hud.fillStyle = 'rgba(148, 163, 184, 0.92)';
-            const shortName = n.name.length > 22 ? '…' + n.name.slice(-21) : n.name;
-            hud.fillText(shortName, tl.x + rw * 0.5, tl.y + rh + fs2 + 2);
+          const innerLabel = isPort ? (n._shapeId === 10 ? 'OUT PORT' : 'IN PORT') : n.type;
+          hud.fillText(innerLabel.slice(0, maxChars), cx, cy);
+          if (zoom > 0.45 || isPort) {
+            const fs2 = Math.max(8, fs - 1.0);
+            hud.font = isPort ? `700 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`
+                              : `500 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            hud.fillStyle = isPort ? '#38bdf8' : 'rgba(148, 163, 184, 0.92)';
+            const shortName = n.name.length > 26 ? '…' + n.name.slice(-25) : n.name;
+            hud.fillText(shortName, tl.x + rw * 0.5, tl.y + rh + fs2 + 3);
           }
           hud.textAlign = 'left';
         }
@@ -898,13 +936,16 @@
     const el = document.getElementById('cellInspector');
     el.style.display = 'block';
     const sTxt = node.slack > 500 ? 'N/A' : node.slack.toFixed(4) + ' ns';
+    const isPort = node.cell_id < 0 || node.cat === 3 || node.cat === 4;
     el.innerHTML =
       `<div style="color:#38bdf8;font-weight:700">${node.type} <span style="color:#94a3b8">[${node.vt || ''}]</span></div>` +
       `<div style="color:#e5edf8;word-break:break-all;margin:2px 0">${node.name}</div>` +
       `<div>Slack: <b class="${node.slack < 0 ? 'viol' : 'ok'}">${sTxt}</b> · Arr: <b>${(node.arrival||0).toFixed(4)} ns</b></div>` +
-      `<div>Delay: <b>${((node.delay||0)*1000).toFixed(1)} ps</b> · Slew: <b>${((node.slew||0)*1000).toFixed(1)} ps</b> · Load: <b>${((node.load||0)*1000).toFixed(1)} fF</b></div>` +
-      `<div style="margin-top:6px"><button id="btnCenterCone">Center Schematic Cone on Cell</button></div>`;
-    document.getElementById('btnCenterCone').onclick = () => loadCellCone(node.name);
+      (isPort ? `<div class="hint" style="margin-top:4px">Top-level primary module port</div>`
+              : `<div>Delay: <b>${((node.delay||0)*1000).toFixed(1)} ps</b> · Slew: <b>${((node.slew||0)*1000).toFixed(1)} ps</b> · Load: <b>${((node.load||0)*1000).toFixed(1)} fF</b></div>` +
+                `<div style="margin-top:6px"><button id="btnCenterCone">Center Schematic Cone on Cell</button></div>`);
+    const btn = document.getElementById('btnCenterCone');
+    if (btn) btn.onclick = () => loadCellCone(node.name);
   }
 
   // Give each gate classic IEEE/ANSI symbol proportions centered on its Sugiyama slot
@@ -921,6 +962,8 @@
       6: [114, 62], // AOI / OAI / AO / OA
       7: [108, 64], // FA / HA
       8: [152, 68], // SRAM / Macro
+      9: [128, 46], // Primary Input Port
+      10:[128, 46], // Primary Output Port
     };
     for (const n of cone.nodes) {
       const bits = classifyGateShape(n.type, n.cat, n.on_path);
@@ -1146,7 +1189,7 @@
   });
 
   glCanvas.addEventListener('dblclick', () => {
-    if (state.mode === 'schematic' && state.hoverNode) loadCellCone(state.hoverNode.name);
+    if (state.mode === 'schematic' && state.hoverNode && state.hoverNode.cell_id >= 0) loadCellCone(state.hoverNode.name);
   });
 
   document.getElementById('btnSchematic').onclick = () => loadPathCone(state.selectedPath);
