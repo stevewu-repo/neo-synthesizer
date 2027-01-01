@@ -540,11 +540,24 @@ StaReport analyze(const ir::Module& mod,
         double wire_delay = 0.0;
         double wire_cap = 0.0;
     };
+    // Dual-tag launch propagation so faster reg2reg paths are never shadowed by slower
+    // in2reg paths at shared muxes/cones (matches Synopsys DC / PrimeTime multi-tag STA):
+    //   kTagReg  (0) = launched from sequential cell / macro (feeds reg2reg, reg2out)
+    //   kTagPort (1) = launched from primary input port      (feeds in2reg,  in2out)
+    constexpr int8_t kTagReg  = 0;
+    constexpr int8_t kTagPort = 1;
+    struct TagState {
+        Rf2 at  = {-1.0, -1.0}; // < 0 means this launch domain has not reached this net
+        Rf2 ind = {0.0, 0.0};
+        std::array<std::string, 2> sp;
+        std::array<PredInfo, 2> pred;
+    };
     std::unordered_map<BitKey, Rf2, BitKeyHash> arrival;
     std::unordered_map<BitKey, Rf2, BitKeyHash> slew;
     std::unordered_map<BitKey, std::array<PredInfo, 2>, BitKeyHash> pred;
     std::unordered_map<BitKey, std::array<std::string, 2>, BitKeyHash> startpoint;
     std::unordered_map<BitKey, Rf2, BitKeyHash> start_in_delay;
+    std::unordered_map<BitKey, std::array<TagState, 2>, BitKeyHash> tag_state;
 
     auto valid_in_rf = [](TimingSense sense, int out_rf, int in_rf) -> bool {
         if (sense == TimingSense::PositiveUnate) return in_rf == out_rf;
@@ -570,6 +583,12 @@ StaReport analyze(const ir::Module& mod,
                 slew[bk]           = {in_sl, in_sl};
                 startpoint[bk]     = {pname, pname};
                 start_in_delay[bk] = {in_del, in_del};
+                if (!is_clk) {
+                    auto& ts = tag_state[bk][kTagPort];
+                    ts.at  = {in_del, in_del};
+                    ts.ind = {in_del, in_del};
+                    ts.sp  = {pname, pname};
+                }
             }
         }
     }
@@ -604,6 +623,13 @@ StaReport analyze(const ir::Module& mod,
                         PredInfo{false, static_cast<CellId>(i), bk, 0, tcq[0], cap, qsl[0], 0.0, wc},
                         PredInfo{false, static_cast<CellId>(i), bk, 1, tcq[1], cap, qsl[1], 0.0, wc},
                     };
+                    {
+                        auto& ts = tag_state[bk][kTagReg];
+                        ts.at   = tcq;
+                        ts.ind  = {0.0, 0.0};
+                        ts.sp   = {mod.cells[i].name, mod.cells[i].name};
+                        ts.pred = pred[bk];
+                    }
                     double max_tcq = std::max(tcq[0], tcq[1]);
                     double max_qsl = std::max(qsl[0], qsl[1]);
                     rep.cell_arrival[i] = std::max(rep.cell_arrival[i], max_tcq);
@@ -656,6 +682,13 @@ StaReport analyze(const ir::Module& mod,
                 PredInfo{false, static_cast<CellId>(i), bk, 0, tcq[0], cap, qsl[0], 0.0, wc},
                 PredInfo{false, static_cast<CellId>(i), bk, 1, tcq[1], cap, qsl[1], 0.0, wc},
             };
+            {
+                auto& ts = tag_state[bk][kTagReg];
+                ts.at   = tcq;
+                ts.ind  = {0.0, 0.0};
+                ts.sp   = {mod.cells[i].name, mod.cells[i].name};
+                ts.pred = pred[bk];
+            }
             rep.cell_arrival[i] = std::max(rep.cell_arrival[i], std::max(tcq[0], tcq[1]));
             rep.cell_delay[i]   = std::max(rep.cell_delay[i],   std::max(tcq[0], tcq[1]));
             rep.cell_load[i]    = std::max(rep.cell_load[i],    cap);
@@ -685,6 +718,11 @@ StaReport analyze(const ir::Module& mod,
             std::array<std::string, 2> best_sp;
             std::array<std::string, 2> best_in_pin;
             Rf2 best_ind = {0.0, 0.0};
+            std::array<TagState, 2> best_tag;
+            for (int t = 0; t < 2; ++t) {
+                best_tag[t].pred[0].cell = cid; best_tag[t].pred[0].load_pf = cap; best_tag[t].pred[0].wire_cap = wc;
+                best_tag[t].pred[1].cell = cid; best_tag[t].pred[1].load_pf = cap; best_tag[t].pred[1].wire_cap = wc;
+            }
 
             auto relax_arc = [&](const std::string& in_pin_name, const SigBit& ib,
                                  double in_pin_cap, TimingSense sense,
@@ -694,10 +732,12 @@ StaReport analyze(const ir::Module& mod,
                 BitKey ibk{};
                 double wd_in = 0.0;
                 bool has_in_wire = ib.is_wire();
+                const std::array<TagState, 2>* in_tags = nullptr;
                 if (has_in_wire) {
                     ibk = resolve(BitKey{*ib.wire, ib.offset});
                     if (auto ait = arrival.find(ibk); ait != arrival.end()) in_at = ait->second;
                     if (auto sit = slew.find(ibk); sit != slew.end()) in_sl = sit->second;
+                    if (auto tit = tag_state.find(ibk); tit != tag_state.end()) in_tags = &tit->second;
                     wd_in = get_sink_wire_delay(ibk, in_pin_cap);
                 }
                 const Rf2 pin_sl = {degrade_slew(in_sl[0], wd_in), degrade_slew(in_sl[1], wd_in)};
@@ -729,6 +769,24 @@ StaReport analyze(const ir::Module& mod,
                                 }
                                 if (auto idit = start_in_delay.find(ibk); idit != start_in_delay.end()) {
                                     best_ind[out_rf] = idit->second[in_rf];
+                                }
+                            }
+                        }
+                        // Independent dual-tag relaxation (kTagReg and kTagPort).
+                        if (in_tags) {
+                            for (int t = 0; t < 2; ++t) {
+                                const double tat = (*in_tags)[t].at[in_rf];
+                                if (tat < 0.0) continue;
+                                if (tat + d > best_tag[t].at[out_rf]) {
+                                    best_tag[t].at[out_rf]               = tat + d;
+                                    best_tag[t].ind[out_rf]              = (*in_tags)[t].ind[in_rf];
+                                    best_tag[t].sp[out_rf]               = (*in_tags)[t].sp[in_rf];
+                                    best_tag[t].pred[out_rf].has_pred    = true;
+                                    best_tag[t].pred[out_rf].in_bit      = ibk;
+                                    best_tag[t].pred[out_rf].in_rf       = static_cast<uint8_t>(in_rf);
+                                    best_tag[t].pred[out_rf].stage_delay = d;
+                                    best_tag[t].pred[out_rf].wire_delay  = wd_in;
+                                    best_tag[t].pred[out_rf].out_slew    = sl;
                                 }
                             }
                         }
@@ -764,6 +822,10 @@ StaReport analyze(const ir::Module& mod,
             pred[obk]           = best_pred;
             startpoint[obk]     = std::move(best_sp);
             start_in_delay[obk] = best_ind;
+            if (best_tag[0].at[0] >= 0.0 || best_tag[0].at[1] >= 0.0 ||
+                best_tag[1].at[0] >= 0.0 || best_tag[1].at[1] >= 0.0) {
+                tag_state[obk] = std::move(best_tag);
+            }
 
             const int crit_rf = (best_at[1] > best_at[0]) ? 1 : 0;
             const bool is_worst_out = (best_at[crit_rf] >= rep.cell_arrival[cid]);
@@ -801,14 +863,17 @@ StaReport analyze(const ir::Module& mod,
         double end_wire_ns    = 0.0; // wire RC delay from last driver to endpoint pin/port
         double eff_period_ns  = 0.0;
         double slack_ns       = 0.0;
+        double arrival_ns     = 0.0;
         bool is_port          = false;
         CellId seq_cell       = kInvalidId;
         bool start_is_port    = false;
+        int8_t launch_tag     = -1;  // -1 = untagged fallback, 0 = kTagReg, 1 = kTagPort
         std::string path_group;
         double group_weight   = 1.0;
         double crit_range_ns  = 0.0;
     };
-    std::vector<Endpoint> endpoints;
+    std::vector<Endpoint> endpoints;       // 1 physical worst-slack entry per endpoint pin (global metrics)
+    std::vector<Endpoint> group_endpoints; // per-(endpoint, launch_tag) entries so reg2reg is never shadowed
     std::unordered_map<BitKey, Rf2, BitKeyHash> required;
 
     std::unordered_set<std::string> input_port_names;
@@ -832,6 +897,78 @@ StaReport analyze(const ir::Module& mod,
         }
     };
 
+    auto collect_endpoint = [&](BitKey bk,
+                                const std::string& ep_name,
+                                const std::string& ex_target,
+                                bool is_port,
+                                CellId seq_cell,
+                                double out_del,
+                                double wd_ep,
+                                auto&& setup_fn) {
+        auto eval_domain = [&](int8_t tag, const Rf2& dom_at, const Rf2& dom_ind,
+                               const std::array<std::string, 2>& dom_sp,
+                               Endpoint& out_ep) -> bool {
+            bool has = false;
+            for (int rf = 0; rf < 2; ++rf) {
+                if (tag >= 0 && dom_at[rf] < 0.0) continue;
+                const std::string& sp = dom_sp[rf];
+                if (sdc && sdc->is_false_path(sp, ex_target)) continue;
+                const double setup = setup_fn(rf);
+                double per = eff_period;
+                if (sdc) {
+                    if (auto md = sdc->max_delay_override(sp, ex_target)) {
+                        per = *md;
+                    } else {
+                        per = eff_period * static_cast<double>(sdc->setup_multicycle(sp, ex_target));
+                    }
+                }
+                const double req = per - eff_unc - out_del - setup;
+                tighten_req(bk, rf, req - wd_ep);
+                const double arr = (dom_at[rf] > 0.0 ? dom_at[rf] : 0.0) + wd_ep;
+                const double sl  = req - arr;
+                if (!has || sl < out_ep.slack_ns) {
+                    has    = true;
+                    out_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp, dom_ind[rf],
+                              req, setup, out_del, wd_ep, per, sl, arr, is_port, seq_cell,
+                              (tag == kTagPort), tag, {}, 1.0, 0.0};
+                }
+            }
+            return has;
+        };
+
+        Endpoint worst_phys;
+        bool has_phys = false;
+        auto tit = tag_state.find(bk);
+        if (tit != tag_state.end()) {
+            for (int8_t tag = 0; tag < 2; ++tag) {
+                Endpoint dom_ep;
+                if (eval_domain(tag, tit->second[tag].at, tit->second[tag].ind,
+                                tit->second[tag].sp, dom_ep)) {
+                    if (!has_phys || dom_ep.slack_ns < worst_phys.slack_ns) {
+                        has_phys   = true;
+                        worst_phys = dom_ep;
+                    }
+                    group_endpoints.push_back(std::move(dom_ep));
+                }
+            }
+        }
+        if (!has_phys) {
+            Rf2 at  = arrival.contains(bk) ? arrival[bk] : Rf2{0.0, 0.0};
+            Rf2 ind = start_in_delay.contains(bk) ? start_in_delay[bk] : Rf2{0.0, 0.0};
+            std::array<std::string, 2> sp =
+                startpoint.contains(bk) ? startpoint[bk] : std::array<std::string, 2>{};
+            Endpoint fb_ep;
+            if (eval_domain(-1, at, ind, sp, fb_ep)) {
+                fb_ep.start_is_port =
+                    !fb_ep.startpoint.empty() && input_port_names.contains(fb_ep.startpoint);
+                worst_phys = fb_ep;
+                has_phys   = true;
+                group_endpoints.push_back(std::move(fb_ep));
+            }
+        }
+        if (has_phys) endpoints.push_back(std::move(worst_phys));
+    };
+
     for (const auto& w : mod.wires) {
         if (w.port_dir != PortDir::Output) continue;
         for (uint32_t b = 0; b < w.width; ++b) {
@@ -843,33 +980,8 @@ StaReport analyze(const ir::Module& mod,
             const double port_load = sdc ? sdc->output_load(ep_name, cfg.output_load_pf) : cfg.output_load_pf;
             const double wd_ep     = get_sink_wire_delay(bk, port_load);
 
-            Rf2 at = arrival.contains(bk) ? arrival[bk] : Rf2{0.0, 0.0};
-            Endpoint best_ep;
-            bool has_ep = false;
-            for (int rf = 0; rf < 2; ++rf) {
-                std::string sp = startpoint.contains(bk) ? startpoint[bk][rf] : "";
-                if (sdc && sdc->is_false_path(sp, ep_name)) continue;
-
-                double per = eff_period;
-                if (sdc) {
-                    if (auto md = sdc->max_delay_override(sp, ep_name)) {
-                        per = *md;
-                    } else {
-                        per = eff_period * static_cast<double>(sdc->setup_multicycle(sp, ep_name));
-                    }
-                }
-                double req = per - eff_unc - out_del;
-                tighten_req(bk, rf, req - wd_ep);
-                double sl = req - (at[rf] + wd_ep);
-                if (!has_ep || sl < best_ep.slack_ns) {
-                    has_ep  = true;
-                    best_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp,
-                               start_in_delay.contains(bk) ? start_in_delay[bk][rf] : 0.0,
-                               req, 0.0, out_del, wd_ep, per, sl, true, kInvalidId,
-                               false, {}, 1.0, 0.0};
-                }
-            }
-            if (has_ep) endpoints.push_back(std::move(best_ep));
+            collect_endpoint(bk, ep_name, ep_name, true, kInvalidId, out_del, wd_ep,
+                             [](int) { return 0.0; });
         }
     }
     for (size_t i = 0; i < mod.cells.size(); ++i) {
@@ -888,41 +1000,19 @@ StaReport analyze(const ir::Module& mod,
                     if (bits.size() > 1) ep_name += "[" + std::to_string(b) + "]";
 
                     const double wd_ep = get_sink_wire_delay(bk, pin.capacitance);
-                    Rf2 at   = arrival.contains(bk) ? arrival[bk] : Rf2{0.0, 0.0};
                     Rf2 d_sl = slew.contains(bk) ? slew[bk] : Rf2{cfg.input_slew_ns, cfg.input_slew_ns};
-                    Endpoint best_ep;
-                    bool has_ep = false;
-                    for (int rf = 0; rf < 2; ++rf) {
-                        std::string sp = startpoint.contains(bk) ? startpoint[bk][rf] : "";
-                        if (sdc && sdc->is_false_path(sp, mod.cells[i].name)) continue;
-
-                        const double ep_sl = degrade_slew(d_sl[rf], wd_ep);
-                        double setup = 0.0;
-                        for (const auto& arc : pin.timing_arcs) {
-                            if (arc.timing_type == "setup_rising" || arc.timing_type == "setup_falling") {
-                                setup = std::max(setup, arc.delay(rf, ep_sl, eff_clk_slew));
-                            }
-                        }
-                        double per = eff_period;
-                        if (sdc) {
-                            if (auto md = sdc->max_delay_override(sp, mod.cells[i].name)) {
-                                per = *md;
-                            } else {
-                                per = eff_period * static_cast<double>(sdc->setup_multicycle(sp, mod.cells[i].name));
-                            }
-                        }
-                        double req = per - eff_unc - setup;
-                        tighten_req(bk, rf, req - wd_ep);
-                        double sl = req - (at[rf] + wd_ep);
-                        if (!has_ep || sl < best_ep.slack_ns) {
-                            has_ep  = true;
-                            best_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp,
-                                       start_in_delay.contains(bk) ? start_in_delay[bk][rf] : 0.0,
-                                       req, setup, 0.0, wd_ep, per, sl, false, static_cast<CellId>(i),
-                                       false, {}, 1.0, 0.0};
-                        }
-                    }
-                    if (has_ep) endpoints.push_back(std::move(best_ep));
+                    collect_endpoint(bk, ep_name, mod.cells[i].name, false, static_cast<CellId>(i),
+                                     0.0, wd_ep, [&](int rf) {
+                                         const double ep_sl = degrade_slew(d_sl[rf], wd_ep);
+                                         double setup = 0.0;
+                                         for (const auto& arc : pin.timing_arcs) {
+                                             if (arc.timing_type == "setup_rising" ||
+                                                 arc.timing_type == "setup_falling") {
+                                                 setup = std::max(setup, arc.delay(rf, ep_sl, eff_clk_slew));
+                                             }
+                                         }
+                                         return setup;
+                                     });
                 }
             }
             continue;
@@ -948,36 +1038,12 @@ StaReport analyze(const ir::Module& mod,
 
             const LibertyPin* dp = lc->find_pin(dpin);
             const double wd_ep   = get_sink_wire_delay(bk, dp ? dp->capacitance : 0.0);
-            Rf2 at   = arrival.contains(bk) ? arrival[bk] : Rf2{0.0, 0.0};
             Rf2 d_sl = slew.contains(bk) ? slew[bk] : Rf2{cfg.input_slew_ns, cfg.input_slew_ns};
-            Endpoint best_ep;
-            bool has_ep = false;
-            for (int rf = 0; rf < 2; ++rf) {
-                std::string sp = startpoint.contains(bk) ? startpoint[bk][rf] : "";
-                if (sdc && sdc->is_false_path(sp, mod.cells[i].name)) continue;
-
-                const double ep_sl = degrade_slew(d_sl[rf], wd_ep);
-                double setup = lc->setup_time_rf(dpin, rf, ep_sl, eff_clk_slew);
-                double per = eff_period;
-                if (sdc) {
-                    if (auto md = sdc->max_delay_override(sp, mod.cells[i].name)) {
-                        per = *md;
-                    } else {
-                        per = eff_period * static_cast<double>(sdc->setup_multicycle(sp, mod.cells[i].name));
-                    }
-                }
-                double req = per - eff_unc - setup;
-                tighten_req(bk, rf, req - wd_ep);
-                double sl = req - (at[rf] + wd_ep);
-                if (!has_ep || sl < best_ep.slack_ns) {
-                    has_ep  = true;
-                    best_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp,
-                               start_in_delay.contains(bk) ? start_in_delay[bk][rf] : 0.0,
-                               req, setup, 0.0, wd_ep, per, sl, false, static_cast<CellId>(i),
-                               false, {}, 1.0, 0.0};
-                }
-            }
-            if (has_ep) endpoints.push_back(std::move(best_ep));
+            collect_endpoint(bk, ep_name, mod.cells[i].name, false, static_cast<CellId>(i),
+                             0.0, wd_ep, [&](int rf) {
+                                 const double ep_sl = degrade_slew(d_sl[rf], wd_ep);
+                                 return lc->setup_time_rf(dpin, rf, ep_sl, eff_clk_slew);
+                             });
         }
     }
 
@@ -1125,16 +1191,7 @@ StaReport analyze(const ir::Module& mod,
         if (!inserted && sl < it->second) it->second = sl;
     };
 
-    // Resolve each endpoint's Path Group (custom `group_path` or automatic reg2reg/in2reg/reg2out/in2out).
-    std::map<std::string, std::vector<size_t>> group_ep_indices;
-    std::map<std::string, PathGroupReport> group_map;
-    double weighted_tns = 0.0;
-    double weighted_wns = std::numeric_limits<double>::infinity();
-    bool any_weighted_group = sdc && sdc->has_weighted_path_groups();
-
-    for (size_t ei = 0; ei < endpoints.size(); ++ei) {
-        auto& ep = endpoints[ei];
-        ep.start_is_port = !ep.startpoint.empty() && input_port_names.contains(ep.startpoint);
+    auto resolve_ep_group = [&](Endpoint& ep) {
         ResolvedPathGroup pg;
         if (sdc) {
             pg = sdc->resolve_path_group(ep.startpoint, ep.name, ep.start_is_port, ep.is_port);
@@ -1147,33 +1204,18 @@ StaReport analyze(const ir::Module& mod,
         ep.path_group    = pg.name;
         ep.group_weight  = pg.weight;
         ep.crit_range_ns = pg.critical_range_ns;
-        if (std::abs(pg.weight - 1.0) > 1e-6) any_weighted_group = true;
+    };
 
-        double at = (arrival.contains(ep.bit) ? arrival[ep.bit][ep.end_rf] : 0.0) + ep.end_wire_ns;
-        double eff_arr = at + ep.setup_ns + ep.out_delay_ns;
+    // 1. Physical endpoint summary (1 entry per physical endpoint pin so global WNS/TNS/counts stay exact).
+    for (auto& ep : endpoints) {
+        resolve_ep_group(ep);
+        const double eff_arr = ep.arrival_ns + ep.setup_ns + ep.out_delay_ns;
         if (eff_arr > worst_arr) worst_arr = eff_arr;
         if (ep.slack_ns < -1e-9) {
             tns += ep.slack_ns;
-            weighted_tns += ep.group_weight * ep.slack_ns;
             ++viol;
         }
         if (ep.slack_ns < min_slack) min_slack = ep.slack_ns;
-
-        auto& gr = group_map[ep.path_group];
-        if (gr.name.empty()) {
-            gr.name              = ep.path_group;
-            gr.weight            = ep.group_weight;
-            gr.critical_range_ns = ep.crit_range_ns;
-            gr.min_slack_ns      = std::numeric_limits<double>::infinity();
-        }
-        gr.total_endpoints++;
-        if (eff_arr > gr.worst_arrival_ns) gr.worst_arrival_ns = eff_arr;
-        if (ep.slack_ns < gr.min_slack_ns) gr.min_slack_ns = ep.slack_ns;
-        if (ep.slack_ns < -1e-9) {
-            gr.tns_ns += ep.slack_ns;
-            gr.violating_endpoints++;
-        }
-        group_ep_indices[ep.path_group].push_back(ei);
 
         if (ep.is_port) {
             record_ep_slack("PO:" + ep.name, ep.slack_ns);
@@ -1200,21 +1242,68 @@ StaReport analyze(const ir::Module& mod,
         }
     }
 
+    // 2. Dual-tag Path Group aggregation (every active launch domain per endpoint reported independently).
+    std::map<std::string, std::vector<size_t>> group_ep_indices;
+    std::map<std::string, PathGroupReport> group_map;
+    double weighted_tns = 0.0;
+    double weighted_wns = std::numeric_limits<double>::infinity();
+    bool any_weighted_group = sdc && sdc->has_weighted_path_groups();
+
+    for (size_t gi = 0; gi < group_endpoints.size(); ++gi) {
+        auto& ep = group_endpoints[gi];
+        resolve_ep_group(ep);
+        if (std::abs(ep.group_weight - 1.0) > 1e-6) any_weighted_group = true;
+        const double eff_arr = ep.arrival_ns + ep.setup_ns + ep.out_delay_ns;
+        if (ep.slack_ns < -1e-9) {
+            weighted_tns += ep.group_weight * ep.slack_ns;
+        }
+
+        auto& gr = group_map[ep.path_group];
+        if (gr.name.empty()) {
+            gr.name              = ep.path_group;
+            gr.weight            = ep.group_weight;
+            gr.critical_range_ns = ep.crit_range_ns;
+            gr.min_slack_ns      = std::numeric_limits<double>::infinity();
+        }
+        gr.total_endpoints++;
+        if (eff_arr > gr.worst_arrival_ns) gr.worst_arrival_ns = eff_arr;
+        if (ep.slack_ns < gr.min_slack_ns) gr.min_slack_ns = ep.slack_ns;
+        if (ep.slack_ns < -1e-9) {
+            gr.tns_ns += ep.slack_ns;
+            gr.violating_endpoints++;
+        }
+        group_ep_indices[ep.path_group].push_back(gi);
+    }
+
     auto reconstruct_timing_path = [&](const Endpoint& ep) -> TimingPath {
         std::vector<PathStep> rev_path;
         BitKey cur = ep.bit;
         uint8_t cur_rf = ep.end_rf;
+        const bool use_tag = (ep.launch_tag == kTagReg || ep.launch_tag == kTagPort);
         for (int hops = 0; hops < 256; ++hops) {
-            auto pit = pred.find(cur);
-            if (pit == pred.end() || pit->second[cur_rf].cell == kInvalidId) break;
-            const PredInfo& p = pit->second[cur_rf];
+            const PredInfo* pp = nullptr;
+            double stage_arr = 0.0;
+            if (use_tag) {
+                auto tit = tag_state.find(cur);
+                if (tit != tag_state.end() && tit->second[ep.launch_tag].pred[cur_rf].cell != kInvalidId) {
+                    pp = &tit->second[ep.launch_tag].pred[cur_rf];
+                    stage_arr = tit->second[ep.launch_tag].at[cur_rf];
+                }
+            }
+            if (!pp) {
+                auto pit = pred.find(cur);
+                if (pit == pred.end() || pit->second[cur_rf].cell == kInvalidId) break;
+                pp = &pit->second[cur_rf];
+                stage_arr = arrival.contains(cur) ? arrival[cur][cur_rf] : 0.0;
+            }
+            const PredInfo& p = *pp;
             const Cell& c = mod.cells[p.cell];
             rev_path.push_back(PathStep{
                 c.name,
                 c.type_name,
                 bit_name(mod, cur),
                 p.stage_delay,
-                arrival[cur][cur_rf],
+                stage_arr,
                 p.load_pf,
                 p.out_slew,
                 cur_rf == 0 ? 'r' : 'f',
@@ -1238,7 +1327,7 @@ StaReport analyze(const ir::Module& mod,
         tp.setup_ns             = ep.setup_ns;
         tp.clock_uncertainty_ns = eff_unc;
         tp.clock_period_ns      = ep.eff_period_ns;
-        tp.data_arrival_ns      = (arrival.contains(ep.bit) ? arrival[ep.bit][ep.end_rf] : 0.0) + ep.end_wire_ns;
+        tp.data_arrival_ns      = ep.arrival_ns;
         tp.data_required_ns     = ep.required_ns;
         tp.slack_ns             = ep.slack_ns;
         tp.startpoint_is_port   = ep.start_is_port;
@@ -1258,10 +1347,12 @@ StaReport analyze(const ir::Module& mod,
         const size_t kg = std::min<size_t>(k_per_group, idxs.size());
         if (kg > 0) {
             std::partial_sort(idxs.begin(), idxs.begin() + static_cast<ptrdiff_t>(kg), idxs.end(),
-                              [&](size_t a, size_t b) { return endpoints[a].slack_ns < endpoints[b].slack_ns; });
+                              [&](size_t a, size_t b) {
+                                  return group_endpoints[a].slack_ns < group_endpoints[b].slack_ns;
+                              });
             gr.top_paths.reserve(kg);
             for (size_t j = 0; j < kg; ++j) {
-                gr.top_paths.push_back(reconstruct_timing_path(endpoints[idxs[j]]));
+                gr.top_paths.push_back(reconstruct_timing_path(group_endpoints[idxs[j]]));
             }
             gr.critical_levels = static_cast<uint32_t>(gr.top_paths.front().steps.size());
         }

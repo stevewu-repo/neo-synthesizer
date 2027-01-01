@@ -329,4 +329,49 @@ NEO_TEST(group_path_reports_weights_and_sdc_roundtrip) {
     NEO_EXPECT(sh2.constraints().path_groups.size() == 2);
     fs::remove(sdc_out);
 }
+
+NEO_TEST(dual_tag_sta_prevents_in2reg_shadowing_reg2reg) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    namespace fs = std::filesystem;
+    const fs::path sv_path = fs::temp_directory_path() / "neo_test_dual_tag.sv";
+    {
+        std::ofstream ofs(sv_path);
+        ofs << "module dual_tag_demo(\n"
+            << "  input  logic clk,\n"
+            << "  input  logic en,\n"
+            << "  input  logic d_in,\n"
+            << "  output logic q_out\n"
+            << ");\n"
+            << "  logic r1, r2;\n"
+            << "  always_ff @(posedge clk) begin\n"
+            << "    r1 <= d_in;\n"
+            << "    if (en) r2 <= r1;\n"
+            << "  end\n"
+            << "  assign q_out = r2;\n"
+            << "endmodule\n";
+    }
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path << "}\n"
+       << "analyze -format sverilog {" << sv_path.string() << "}\n"
+       << "elaborate dual_tag_demo\n"
+       << "create_clock -name clk -period 2.00 [get_ports clk]\n"
+       // Make primary-input enable deliberately much slower than the 1-mux reg2reg path (r1 -> r2).
+       << "set_input_delay 1.10 -max -clock clk [get_ports {en d_in}]\n"
+       << "set_output_delay 0.10 -max -clock clk [get_ports q_out]\n"
+       << "compile\n"
+       << "report_qor\n"
+       << "report_timing -group reg2reg -max_paths 2\n"
+       << "report_timing -group in2reg -max_paths 2\n";
+    auto res = sh.eval(sc.str());
+    fs::remove(sv_path);
+    NEO_EXPECT(res.ok);
+    // Both in2reg AND reg2reg must appear independently (reg2reg must NOT be shadowed by slower en).
+    NEO_EXPECT(out.str().find("Timing Path Group 'in2reg'") != std::string::npos);
+    NEO_EXPECT(out.str().find("Timing Path Group 'reg2reg'") != std::string::npos);
+    NEO_EXPECT(out.str().find("Path Group: reg2reg") != std::string::npos);
+    NEO_EXPECT(out.str().find("Path Group: in2reg") != std::string::npos);
+}
 #endif
