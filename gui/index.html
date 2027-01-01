@@ -667,8 +667,10 @@
       } else {
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const n of nodes) {
-          minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
-          minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y + n.h);
+          const padL = (n._shapeId === 9)  ? 150 : 0;
+          const padR = (n._shapeId === 10) ? 170 : 0;
+          minX = Math.min(minX, n.x - padL); maxX = Math.max(maxX, n.x + n.w + padR);
+          minY = Math.min(minY, n.y);        maxY = Math.max(maxY, n.y + n.h);
         }
         const bw = Math.max(200, maxX - minX + 140);
         const bh = Math.max(120, maxY - minY + 140);
@@ -807,19 +809,35 @@
           hud.fillStyle = '#f8fafc';
           hud.textAlign = 'center';
           const isPort = (n._shapeId === 9 || n._shapeId === 10);
-          const xFrac = isPort ? 0.44 : (n._shapeId === 3 ? 0.38 : (n._hasBubble ? 0.42 : 0.48));
+          const xFrac = isPort ? 0.43 : (n._shapeId === 3 ? 0.38 : (n._hasBubble ? 0.42 : 0.48));
           const cx = tl.x + rw * xFrac;
           const cy = tl.y + rh * 0.56;
-          const maxChars = Math.max(5, Math.floor((rw * 0.72) / (fs * 0.60)));
-          const innerLabel = isPort ? (n._shapeId === 10 ? 'OUT PORT' : 'IN PORT') : n.type;
-          hud.fillText(innerLabel.slice(0, maxChars), cx, cy);
-          if (zoom > 0.45 || isPort) {
-            const fs2 = Math.max(8, fs - 1.0);
-            hud.font = isPort ? `700 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`
-                              : `500 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-            hud.fillStyle = isPort ? '#38bdf8' : 'rgba(148, 163, 184, 0.92)';
-            const shortName = n.name.length > 26 ? '…' + n.name.slice(-25) : n.name;
-            hud.fillText(shortName, tl.x + rw * 0.5, tl.y + rh + fs2 + 3);
+          if (isPort) {
+            const pfs = Math.min(10.5, Math.max(7, Math.floor(8.5 * zoom)));
+            hud.font = `700 ${pfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            hud.fillStyle = '#f8fafc';
+            hud.textAlign = 'center';
+            hud.fillText(n._shapeId === 10 ? 'OUT' : 'IN', cx, tl.y + rh * 0.58);
+            const nfs = Math.min(12, Math.max(8, Math.floor(10 * zoom)));
+            hud.font = `700 ${nfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            hud.fillStyle = n.on_path ? '#fb923c' : '#38bdf8';
+            if (n._shapeId === 10) {
+              hud.textAlign = 'left';
+              hud.fillText(n.name, tl.x + rw + 6, tl.y + rh * 0.58);
+            } else {
+              hud.textAlign = 'right';
+              hud.fillText(n.name, tl.x - 6, tl.y + rh * 0.58);
+            }
+          } else {
+            const maxChars = Math.max(5, Math.floor((rw * 0.72) / (fs * 0.60)));
+            hud.fillText(n.type.slice(0, maxChars), cx, cy);
+            if (zoom > 0.45) {
+              const fs2 = Math.max(8, fs - 1.0);
+              hud.font = `500 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+              hud.fillStyle = 'rgba(148, 163, 184, 0.92)';
+              const shortName = n.name.length > 26 ? '…' + n.name.slice(-25) : n.name;
+              hud.fillText(shortName, tl.x + rw * 0.5, tl.y + rh + fs2 + 3);
+            }
           }
           hud.textAlign = 'left';
         }
@@ -962,8 +980,8 @@
       6: [114, 62], // AOI / OAI / AO / OA
       7: [108, 64], // FA / HA
       8: [152, 68], // SRAM / Macro
-      9: [128, 46], // Primary Input Port
-      10:[128, 46], // Primary Output Port
+      9: [64,  28], // Primary Input Port (compact EDA flag)
+      10:[64,  28], // Primary Output Port (compact EDA flag)
     };
     for (const n of cone.nodes) {
       const bits = classifyGateShape(n.type, n.cat, n.on_path);
