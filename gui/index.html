@@ -880,8 +880,13 @@
       const pinFrac = tot === 1 ? 0.5 : (0.24 + 0.56 * (k / (tot - 1)));
       const x1 = u.x + u.w, y1 = u.y + u.h * 0.5;
       const x2 = v.x,       y2 = v.y + v.h * pinFrac;
-      const midX = x1 + (x2 - x1) * (0.45 + 0.08 * ((k % 5) - 2));
+      const isForward = (x2 > x1 + 14);
       const isBus = (e.width || 1) > 1;
+      if (!isForward) {
+        // Skip hidden behind-box segments / floating arrows for back-edges or same-column edges
+        continue;
+      }
+      const midX = x1 + (x2 - x1) * (0.45 + 0.08 * ((k % 5) - 2));
       const r = e.on_path ? 0.99 : (isBus ? 0.24 : 0.30);
       const g = e.on_path ? 0.46 : (isBus ? 0.72 : 0.44);
       const b = e.on_path ? 0.18 : (isBus ? 0.96 : 0.62);
@@ -893,7 +898,7 @@
         pushOrth(x1, y1 + 1.4, midX + 1.4, y2 + 1.4, x2, r * 0.85, g * 0.85, b);
         state.busLabels.push({ x: (x1 + midX) * 0.5, y: y1, width: e.width, net: e.net || '' });
       }
-      // Destination pin x2 is always an input on the left edge, so arrow always points inward (right).
+      // Visible forward edge entering destination left input pin: crisp inward arrowhead.
       state.pinArrows.push({ x: x2, y: y2, dir: 1, color: cssCol });
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, lineVBO);
@@ -1537,6 +1542,154 @@
     document.getElementById('btnHierMapped').classList.toggle('active', activeView === 'mapped');
   }
 
+  // Cycle-breaking multi-column pipeline layout for hierarchical Design View when cyclic modules
+  // arrive stacked in a single middle column (mirrors gui_server.cpp Eades-Lin-Smyth FAS pass).
+  function layoutHierPipelineColumns(cone) {
+    if (!cone || !cone.nodes || !cone.edges) return;
+    const nodes = cone.nodes, edges = cone.edges;
+    const midIds = [];
+    const inPortIds = [], outPortIds = [];
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].cat === 3) inPortIds.push(i);
+      else if (nodes[i].cat === 4) outPortIds.push(i);
+      else midIds.push(i);
+    }
+    if (midIds.length < 3 || midIds.length > 32) return;
+    // Check if middle nodes collapsed into a single column while having inter-module edges.
+    const xs = new Set(midIds.map(i => Math.round(nodes[i].x / 20)));
+    let interMidEdges = 0;
+    for (const e of edges) {
+      if (nodes[e.src]?.cat !== 3 && nodes[e.src]?.cat !== 4 &&
+          nodes[e.dst]?.cat !== 3 && nodes[e.dst]?.cat !== 4) interMidEdges++;
+    }
+    if (xs.size > 1 || interMidEdges === 0) return;
+
+    const vn = nodes.length;
+    const inFromPorts = new Array(vn).fill(0);
+    const outToPorts  = new Array(vn).fill(0);
+    const midOut = Array.from({ length: vn }, () => []);
+    const midIn  = Array.from({ length: vn }, () => []);
+    for (const e of edges) {
+      const sc = nodes[e.src]?.cat, dc = nodes[e.dst]?.cat;
+      if (dc === 3 || sc === 4) continue;
+      if (sc === 3 && dc !== 3 && dc !== 4) inFromPorts[e.dst]++;
+      else if (dc === 4 && sc !== 3 && sc !== 4) outToPorts[e.src]++;
+      else if (sc !== 3 && sc !== 4 && dc !== 3 && dc !== 4) {
+        midOut[e.src].push(e.dst);
+        midIn[e.dst].push(e.src);
+      }
+    }
+
+    const alive = new Array(vn).fill(false);
+    for (const u of midIds) alive[u] = true;
+    const leftSeq = [], rightSeq = [];
+    let rem = midIds.length;
+    while (rem > 0) {
+      let peeled = false;
+      for (const u of midIds) {
+        if (!alive[u]) continue;
+        if (midOut[u].filter(v => alive[v]).length === 0) {
+          alive[u] = false; rem--; rightSeq.push(u); peeled = true;
+        }
+      }
+      if (peeled) continue;
+      for (const u of midIds) {
+        if (!alive[u]) continue;
+        if (midIn[u].filter(p => alive[p]).length === 0) {
+          alive[u] = false; rem--; leftSeq.push(u); peeled = true;
+        }
+      }
+      if (peeled) continue;
+      let bestU = -1, bestScore = -1e9;
+      for (const u of midIds) {
+        if (!alive[u]) continue;
+        const od = midOut[u].filter(v => alive[v]).length;
+        const id = midIn[u].filter(p => alive[p]).length;
+        const sc = (od - id) + (inFromPorts[u] > 0 ? 3 : 0) - (outToPorts[u] > 0 ? 3 : 0);
+        if (sc > bestScore) { bestScore = sc; bestU = u; }
+      }
+      if (bestU < 0) break;
+      alive[bestU] = false; rem--; leftSeq.push(bestU);
+    }
+    const topoPos = new Array(vn).fill(0);
+    let cp = 0;
+    for (const u of leftSeq) topoPos[u] = cp++;
+    for (let i = rightSeq.length - 1; i >= 0; i--) topoPos[rightSeq[i]] = cp++;
+
+    const adj = Array.from({ length: vn }, () => []);
+    const radj = Array.from({ length: vn }, () => []);
+    const indeg = new Array(vn).fill(0);
+    for (const e of edges) {
+      const sc = nodes[e.src]?.cat, dc = nodes[e.dst]?.cat;
+      if (dc === 3 || sc === 4) continue;
+      if (sc !== 3 && sc !== 4 && dc !== 3 && dc !== 4 && topoPos[e.src] >= topoPos[e.dst]) continue;
+      adj[e.src].push(e.dst);
+      radj[e.dst].push(e.src);
+      indeg[e.dst]++;
+    }
+    const level = new Array(vn).fill(1);
+    const q = [];
+    for (let i = 0; i < vn; i++) {
+      if (nodes[i].cat === 3) level[i] = 0;
+      if (indeg[i] === 0) q.push(i);
+    }
+    while (q.length) {
+      const u = q.shift();
+      for (const v of adj[u]) {
+        if (nodes[v].cat !== 3) level[v] = Math.max(level[v], level[u] + 1);
+        if (--indeg[v] === 0) q.push(v);
+      }
+    }
+    const hasIn = inPortIds.length > 0;
+    let minM = Infinity, maxM = hasIn ? 1 : 0;
+    for (const u of midIds) {
+      if (hasIn && level[u] < 1) level[u] = 1;
+      minM = Math.min(minM, level[u]);
+      maxM = Math.max(maxM, level[u]);
+    }
+    const maxCols = 4;
+    if (minM <= maxM && (maxM - minM + 1) > maxCols) {
+      const span = maxM - minM;
+      const base = hasIn ? 1 : 0;
+      for (const u of midIds) {
+        level[u] = base + Math.round(((level[u] - minM) * (maxCols - 1)) / span);
+      }
+      maxM = base + maxCols - 1;
+    }
+    let maxLvl = maxM;
+    for (const u of outPortIds) { level[u] = maxM + 1; maxLvl = Math.max(maxLvl, level[u]); }
+
+    const layers = Array.from({ length: maxLvl + 1 }, () => []);
+    for (let i = 0; i < vn; i++) layers[level[i]].push(i);
+    const pos = new Array(vn).fill(0);
+    const updPos = () => layers.forEach(ly => ly.forEach((u, r) => pos[u] = r));
+    updPos();
+    for (let it = 0; it < 2; it++) {
+      for (let l = 1; l < layers.length; l++) {
+        layers[l].sort((a, b) => {
+          const ba = radj[a].length ? radj[a].reduce((s, p) => s + pos[p], 0) / radj[a].length : pos[a];
+          const bb = radj[b].length ? radj[b].reduce((s, p) => s + pos[p], 0) / radj[b].length : pos[b];
+          return ba - bb;
+        });
+        updPos();
+      }
+    }
+    const colPitch = 340;
+    for (let l = 0; l < layers.length; l++) {
+      const ly = layers[l];
+      let colH = 0;
+      for (const u of ly) colH += (nodes[u].cat >= 5 ? 128 : (nodes[u].cat === 3 || nodes[u].cat === 4 ? 54 : 96));
+      let yc = -colH * 0.5;
+      for (const u of ly) {
+        const pitch = nodes[u].cat >= 5 ? 128 : (nodes[u].cat === 3 || nodes[u].cat === 4 ? 54 : 96);
+        nodes[u].x = l * colPitch - nodes[u].w * 0.5;
+        nodes[u].y = yc + (pitch - nodes[u].h) * 0.5;
+        nodes[u].level = l;
+        yc += pitch;
+      }
+    }
+  }
+
   async function loadHierView(path = '', expandType = '', viewMode = 'auto') {
     state.mode = 'design';
     state.hierPath = path || '';
@@ -1563,6 +1716,7 @@
     state.cone = await viewRes.json();
     state.hierData = state.cone;
     normalizeConeSymbols(state.cone, true);
+    if (state.cone.view !== 'mapped') layoutHierPipelineColumns(state.cone);
 
     renderBreadcrumb(state.cone.breadcrumb, state.cone.view, state.cone.has_mapped_gates);
     if (hNode && hNode.found) {

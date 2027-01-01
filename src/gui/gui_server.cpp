@@ -2367,13 +2367,96 @@ std::string GuiServer::build_hier_view_json(const std::string& path,
         }
     }
 
-    // 5. Left-to-right Sugiyama topological layering (input ports left, modules center, outputs right).
+    // 5. Left-to-right Sugiyama topological layering with greedy Feedback Arc Set (Eades-Lin-Smyth)
+    //    cycle breaking so cyclic CPU pipelines (e.g. ifu <-> ieu <-> lsu <-> priv) spread cleanly
+    //    into left-to-right pipeline columns instead of piling into one vertical stack.
     const size_t vn = vnodes.size();
     std::vector<std::vector<int>> adj(vn), radj(vn);
+    std::vector<int> in_from_ports(vn, 0), out_to_ports(vn, 0);
+    std::vector<std::vector<int>> mid_out(vn), mid_in(vn);
+    for (const auto& e : vedges) {
+        if (vnodes[e.dst].fixed_col == 0 || vnodes[e.src].fixed_col == -2) continue;
+        if (vnodes[e.src].fixed_col == 0 && vnodes[e.dst].fixed_col == -1) {
+            in_from_ports[e.dst]++;
+        } else if (vnodes[e.src].fixed_col == -1 && vnodes[e.dst].fixed_col == -2) {
+            out_to_ports[e.src]++;
+        } else if (vnodes[e.src].fixed_col == -1 && vnodes[e.dst].fixed_col == -1) {
+            mid_out[e.src].push_back(e.dst);
+            mid_in[e.dst].push_back(e.src);
+        }
+    }
+
+    // Greedy Feedback Arc Set linear order over middle nodes (fixed_col == -1).
+    std::vector<uint8_t> alive(vn, 0);
+    std::vector<int> mid_nodes;
+    for (size_t i = 0; i < vn; ++i) {
+        if (vnodes[i].fixed_col == -1) {
+            alive[i] = 1;
+            mid_nodes.push_back(static_cast<int>(i));
+        }
+    }
+    std::vector<int> left_seq, right_seq;
+    size_t rem_count = mid_nodes.size();
+    while (rem_count > 0) {
+        bool peeled = false;
+        // Peel pure sinks (no outgoing edges to remaining nodes) to the right.
+        for (int u : mid_nodes) {
+            if (!alive[u]) continue;
+            int od = 0;
+            for (int v : mid_out[u]) if (alive[v]) ++od;
+            if (od == 0) {
+                alive[u] = 0;
+                --rem_count;
+                right_seq.push_back(u);
+                peeled = true;
+            }
+        }
+        if (peeled) continue;
+        // Peel pure sources (no incoming edges from remaining nodes) to the left.
+        for (int u : mid_nodes) {
+            if (!alive[u]) continue;
+            int id = 0;
+            for (int p : mid_in[u]) if (alive[p]) ++id;
+            if (id == 0) {
+                alive[u] = 0;
+                --rem_count;
+                left_seq.push_back(u);
+                peeled = true;
+            }
+        }
+        if (peeled) continue;
+        // Break cycle: choose node with strongest net forward flow (favoring port-fed left, port-driving right).
+        int best_u = -1;
+        int best_score = std::numeric_limits<int>::min();
+        for (int u : mid_nodes) {
+            if (!alive[u]) continue;
+            int od = 0, id = 0;
+            for (int v : mid_out[u]) if (alive[v]) ++od;
+            for (int p : mid_in[u])  if (alive[p]) ++id;
+            int score = (od - id) + (in_from_ports[u] > 0 ? 3 : 0) - (out_to_ports[u] > 0 ? 3 : 0);
+            if (score > best_score) {
+                best_score = score;
+                best_u = u;
+            }
+        }
+        if (best_u < 0) break;
+        alive[best_u] = 0;
+        --rem_count;
+        left_seq.push_back(best_u);
+    }
+    std::vector<int> topo_pos(vn, 0);
+    int cur_pos = 0;
+    for (int u : left_seq) topo_pos[u] = cur_pos++;
+    for (auto it = right_seq.rbegin(); it != right_seq.rend(); ++it) topo_pos[*it] = cur_pos++;
+
+    // Build guaranteed cycle-free forward DAG (retaining only edges respecting topo_pos among middle nodes).
     std::vector<int> indeg(vn, 0);
     for (const auto& e : vedges) {
-        // Keep input ports at rank 0 and output ports at max rank; ignore feedback edges into ports.
         if (vnodes[e.dst].fixed_col == 0 || vnodes[e.src].fixed_col == -2) continue;
+        if (vnodes[e.src].fixed_col == -1 && vnodes[e.dst].fixed_col == -1 &&
+            topo_pos[e.src] >= topo_pos[e.dst]) {
+            continue; // feedback edge ignored during DAG column ranking
+        }
         adj[e.src].push_back(e.dst);
         radj[e.dst].push_back(e.src);
         indeg[e.dst]++;
@@ -2394,14 +2477,25 @@ std::string GuiServer::build_hier_view_json(const std::string& path,
             if (--indeg[v] == 0) q.push(v);
         }
     }
-    // Ensure middle nodes start at column >= 1 if there are input ports, and output ports sit rightmost.
+    // Compress very deep cyclic chains into at most 4 balanced middle columns for clean aspect ratio.
     bool has_in_ports = !in_port_map.empty();
+    int min_mid = std::numeric_limits<int>::max();
     int max_mid = has_in_ports ? 1 : 0;
     for (size_t i = 0; i < vn; ++i) {
         if (vnodes[i].fixed_col == -1) {
             if (has_in_ports && level[i] < 1) level[i] = 1;
+            min_mid = std::min(min_mid, level[i]);
             max_mid = std::max(max_mid, level[i]);
         }
+    }
+    constexpr int kMaxMidCols = 4;
+    if (min_mid <= max_mid && (max_mid - min_mid + 1) > kMaxMidCols && mid_nodes.size() <= 32) {
+        int span = max_mid - min_mid;
+        int base = has_in_ports ? 1 : 0;
+        for (int u : mid_nodes) {
+            level[u] = base + ((level[u] - min_mid) * (kMaxMidCols - 1) + span / 2) / span;
+        }
+        max_mid = base + kMaxMidCols - 1;
     }
     int max_lvl = max_mid;
     for (size_t i = 0; i < vn; ++i) {
