@@ -410,7 +410,21 @@ void GuiServer::handle_client(int client_fd) {
         if (grp == "ALL") grp.clear();
         int depth = 2;
         if (params.count("depth")) depth = std::clamp(std::atoi(params["depth"].c_str()), 0, 5);
-        send_http_text(client_fd, "200 OK", "application/json", build_cone_json(path_idx, cell_q, depth, grp));
+        std::vector<uint32_t> extra_cells;
+        if (params.count("extra")) {
+            std::stringstream ss(params["extra"]);
+            std::string tok;
+            while (std::getline(ss, tok, ',') && extra_cells.size() < 480) {
+                if (!tok.empty()) {
+                    long v = std::strtol(tok.c_str(), nullptr, 10);
+                    if (v >= 0) extra_cells.push_back(static_cast<uint32_t>(v));
+                }
+            }
+        }
+        int expand_in  = params.count("expand_in")  ? std::atoi(params["expand_in"].c_str())  : -1;
+        int expand_out = params.count("expand_out") ? std::atoi(params["expand_out"].c_str()) : -1;
+        send_http_text(client_fd, "200 OK", "application/json",
+                       build_cone_json(path_idx, cell_q, depth, grp, extra_cells, expand_in, expand_out));
     } else if (path == "/api/overview_meta") {
         send_http_text(client_fd, "200 OK", "application/json", build_overview_meta_json());
     } else if (path == "/api/overview") {
@@ -760,7 +774,10 @@ std::string GuiServer::build_paths_json(uint32_t max_paths, const std::string& g
 }
 
 std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_query, int depth,
-                                       const std::string& group_filter) {
+                                       const std::string& group_filter,
+                                       const std::vector<uint32_t>& extra_cells,
+                                       int expand_in_cell,
+                                       int expand_out_cell) {
     std::lock_guard<std::mutex> lk(mu_);
     const ir::Module* mod = ctx_.top_module;
     const sta::StaReport* rep = ctx_.sta_report;
@@ -943,6 +960,7 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
 
     // Bounded BFS expansion (fanin + fanout) capped at 240 cells for crisp schematic readability.
     constexpr size_t kMaxConeCells = 240;
+    constexpr size_t kMaxInteractiveCells = 480;
     std::vector<uint32_t> frontier(selected.begin(), selected.end());
     for (int d = 0; d < depth && selected.size() < kMaxConeCells; ++d) {
         std::vector<uint32_t> next_f;
@@ -976,6 +994,49 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
             }
         }
         frontier = std::move(next_f);
+    }
+
+    // Preserve user-expanded cells from interactive off-page stub clicks.
+    for (uint32_t ci : extra_cells) {
+        if (ci < mod->cells.size() && selected.size() < kMaxInteractiveCells) {
+            selected.insert(ci);
+        }
+    }
+    if (expand_in_cell >= 0 && static_cast<size_t>(expand_in_cell) < mod->cells.size()) {
+        uint32_t ci = static_cast<uint32_t>(expand_in_cell);
+        selected.insert(ci);
+        const auto& c = mod->cells[ci];
+        for (const auto& [pname, sig] : c.ports) {
+            if (is_cell_output_port(c, pname, ctx_.library)) continue;
+            for (const auto& b : sig.to_bits()) {
+                if (b.is_const()) continue;
+                uint64_t k = bit_key(*b.wire, b.offset);
+                auto dit = bit_driver.find(k);
+                if (dit != bit_driver.end() && selected.size() < kMaxInteractiveCells) {
+                    selected.insert(dit->second);
+                }
+            }
+        }
+    }
+    if (expand_out_cell >= 0 && static_cast<size_t>(expand_out_cell) < mod->cells.size()) {
+        uint32_t ci = static_cast<uint32_t>(expand_out_cell);
+        selected.insert(ci);
+        const auto& c = mod->cells[ci];
+        size_t added = 0;
+        for (const auto& [pname, sig] : c.ports) {
+            if (!is_cell_output_port(c, pname, ctx_.library)) continue;
+            for (const auto& b : sig.to_bits()) {
+                if (b.is_const()) continue;
+                uint64_t k = bit_key(*b.wire, b.offset);
+                auto sit = bit_sinks.find(k);
+                if (sit != bit_sinks.end()) {
+                    for (uint32_t sc : sit->second) {
+                        if (added >= 16 || selected.size() >= kMaxInteractiveCells) break;
+                        if (selected.insert(sc).second) added++;
+                    }
+                }
+            }
+        }
     }
 
     // Build subgraph edges among selected cells + attached primary ports.
@@ -1188,6 +1249,45 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
         double slew  = (rep && ci < rep->cell_slew.size()) ? rep->cell_slew[ci] : 0.0;
         double load  = (rep && ci < rep->cell_load.size()) ? rep->cell_load[ci] : 0.0;
         if (!std::isfinite(slack) || std::abs(slack) > 1e5) slack = 999.0;
+
+        // Count upstream drivers and downstream sinks outside this cone slice for off-page stub badges.
+        std::unordered_set<uint32_t> hid_in_cells, hid_out_cells;
+        uint32_t hid_in_ports = 0, hid_out_ports = 0;
+        for (const auto& [pname, sig] : c.ports) {
+            bool is_out = is_cell_output_port(c, pname, ctx_.library);
+            for (const auto& b : sig.to_bits()) {
+                if (b.is_const()) continue;
+                uint64_t k = bit_key(*b.wire, b.offset);
+                if (!is_out) {
+                    auto dit = bit_driver.find(k);
+                    if (dit != bit_driver.end()) {
+                        if (dit->second != ci && !selected.count(dit->second)) {
+                            hid_in_cells.insert(dit->second);
+                        }
+                    } else {
+                        auto pit = port_by_bit.find(k);
+                        if (pit != port_by_bit.end() && !pit->second.is_output &&
+                            !added_port_bits.count(k) && !is_global_ctrl_port(pit->second.name)) {
+                            hid_in_ports++;
+                        }
+                    }
+                } else {
+                    auto sit = bit_sinks.find(k);
+                    if (sit != bit_sinks.end()) {
+                        for (uint32_t sc : sit->second) {
+                            if (sc != ci && !selected.count(sc)) hid_out_cells.insert(sc);
+                        }
+                    }
+                    auto pit = port_by_bit.find(k);
+                    if (pit != port_by_bit.end() && pit->second.is_output && !added_port_bits.count(k)) {
+                        hid_out_ports++;
+                    }
+                }
+            }
+        }
+        uint32_t hidden_in  = static_cast<uint32_t>(hid_in_cells.size()) + hid_in_ports;
+        uint32_t hidden_out = static_cast<uint32_t>(hid_out_cells.size()) + hid_out_ports;
+
         if (i > 0) oss << ",";
         oss << "{\"id\":" << i
             << ",\"cell_id\":" << ci
@@ -1205,6 +1305,8 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
             << ",\"delay\":" << json_num(dly)
             << ",\"slew\":" << json_num(slew)
             << ",\"load\":" << json_num(load)
+            << ",\"hidden_in\":" << hidden_in
+            << ",\"hidden_out\":" << hidden_out
             << ",\"on_path\":" << (on_path_cells.count(ci) ? "true" : "false")
             << "}";
     }
@@ -1226,7 +1328,7 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
             << ",\"level\":" << level[nid]
             << ",\"slack\":" << json_num(slk)
             << ",\"arrival\":" << json_num(pn.arrival)
-            << ",\"delay\":0,\"slew\":0,\"load\":0"
+            << ",\"delay\":0,\"slew\":0,\"load\":0,\"hidden_in\":0,\"hidden_out\":0"
             << ",\"on_path\":" << (pn.on_path ? "true" : "false")
             << "}";
     }

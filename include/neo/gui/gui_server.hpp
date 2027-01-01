@@ -93,7 +93,10 @@ private:
     std::string build_summary_json();
     std::string build_paths_json(uint32_t max_paths, const std::string& group_filter = "");
     std::string build_cone_json(int path_idx, const std::string& cell_query, int depth,
-                                const std::string& group_filter = "");
+                                const std::string& group_filter = "",
+                                const std::vector<uint32_t>& extra_cells = {},
+                                int expand_in_cell = -1,
+                                int expand_out_cell = -1);
     std::string build_overview_meta_json();
     std::vector<uint8_t> build_overview_binary(const std::string& color_mode);
     std::string build_pick_json(float x, float y);

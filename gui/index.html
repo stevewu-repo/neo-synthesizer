@@ -616,7 +616,11 @@
     paths: [],
     selectedGroup: 'ALL',
     selectedPath: 0,
+    coneMode: 'path',
+    coneCellName: '',
     cone: { title: '', nodes: [], edges: [] },
+    stubHits: [],
+    hoverStub: null,
     overviewMeta: null,
     overviewCount: 0,
     instCount: 0,
@@ -675,8 +679,8 @@
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const n of nodes) {
           const lblW = Math.max(160, (n.name ? n.name.length : 12) * 10);
-          const padL = (n._shapeId === 9)  ? lblW : 0;
-          const padR = (n._shapeId === 10) ? lblW : 0;
+          const padL = (n._shapeId === 9)  ? lblW : ((n.hidden_in  > 0) ? 58 : 0);
+          const padR = (n._shapeId === 10) ? lblW : ((n.hidden_out > 0) ? 58 : 0);
           minX = Math.min(minX, n.x - padL); maxX = Math.max(maxX, n.x + n.w + padR);
           minY = Math.min(minY, n.y);        maxY = Math.max(maxY, n.y + n.h);
         }
@@ -803,15 +807,16 @@
         }
       }
     } else if (state.mode === 'schematic') {
+      state.stubHits = [];
       const zoom = state.cam.scaleX;
-      if (zoom > 0.32) {
+      if (zoom > 0.30) {
         hud.save();
         hud.shadowColor = 'rgba(7, 11, 19, 0.92)';
         hud.shadowBlur = 4;
         for (const n of state.cone.nodes) {
           const tl = worldToScreen(n.x, n.y);
           const rw = n.w * zoom, rh = n.h * zoom;
-          if (tl.x + rw < 0 || tl.y + rh < 0 || tl.x > w || tl.y > h) continue;
+          if (tl.x + rw + 80 < 0 || tl.y + rh + 24 < 0 || tl.x - 80 > w || tl.y - 24 > h) continue;
           const fs = Math.min(12.5, Math.max(8, Math.floor(10.5 * zoom)));
           hud.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
           hud.fillStyle = '#f8fafc';
@@ -846,6 +851,62 @@
               const shortName = n.name.length > 26 ? '…' + n.name.slice(-25) : n.name;
               hud.fillText(shortName, tl.x + rw * 0.5, tl.y + rh + fs2 + 3);
             }
+
+            // Off-page continuation stubs for cone-boundary cells (click to pull drivers/loads in!)
+            const sfs = Math.min(10, Math.max(7.5, Math.floor(8.5 * zoom)));
+            const stubLen = Math.max(6, Math.min(14, 10 * zoom));
+            const pillH = Math.max(13, sfs + 5);
+            const midY = tl.y + rh * 0.5;
+            hud.shadowBlur = 0;
+            if (n.hidden_in > 0) {
+              const label = `« +${n.hidden_in}`;
+              hud.font = `700 ${sfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+              const pillW = Math.max(24, hud.measureText(label).width + 8);
+              const px = tl.x - stubLen - pillW;
+              const py = midY - pillH * 0.5;
+              const isHov = state.hoverStub && state.hoverStub.cell_id === n.cell_id && state.hoverStub.dir === 'in';
+              hud.strokeStyle = isHov ? '#38bdf8' : 'rgba(56, 189, 248, 0.65)';
+              hud.lineWidth = isHov ? 1.6 : 1.1;
+              hud.setLineDash([3, 2]);
+              hud.beginPath();
+              hud.moveTo(px + pillW, midY);
+              hud.lineTo(tl.x, midY);
+              hud.stroke();
+              hud.setLineDash([]);
+              hud.fillStyle = isHov ? '#38bdf8' : 'rgba(15, 23, 42, 0.92)';
+              hud.fillRect(px, py, pillW, pillH);
+              hud.strokeStyle = isHov ? '#e0f2fe' : 'rgba(56, 189, 248, 0.72)';
+              hud.strokeRect(px + 0.5, py + 0.5, pillW - 1, pillH - 1);
+              hud.fillStyle = isHov ? '#070b13' : '#7dd3fc';
+              hud.textAlign = 'center';
+              hud.fillText(label, px + pillW * 0.5, py + pillH * 0.74);
+              state.stubHits.push({ x: px, y: py, w: pillW, h: pillH, cell_id: n.cell_id, dir: 'in', count: n.hidden_in, cellName: n.name, cellType: n.type });
+            }
+            if (n.hidden_out > 0) {
+              const label = `+${n.hidden_out} »`;
+              hud.font = `700 ${sfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+              const pillW = Math.max(24, hud.measureText(label).width + 8);
+              const px = tl.x + rw + stubLen;
+              const py = midY - pillH * 0.5;
+              const isHov = state.hoverStub && state.hoverStub.cell_id === n.cell_id && state.hoverStub.dir === 'out';
+              hud.strokeStyle = isHov ? '#38bdf8' : 'rgba(100, 116, 139, 0.55)';
+              hud.lineWidth = isHov ? 1.6 : 1.0;
+              hud.setLineDash([3, 2]);
+              hud.beginPath();
+              hud.moveTo(tl.x + rw, midY);
+              hud.lineTo(px, midY);
+              hud.stroke();
+              hud.setLineDash([]);
+              hud.fillStyle = isHov ? '#38bdf8' : 'rgba(15, 23, 42, 0.85)';
+              hud.fillRect(px, py, pillW, pillH);
+              hud.strokeStyle = isHov ? '#e0f2fe' : 'rgba(100, 116, 139, 0.65)';
+              hud.strokeRect(px + 0.5, py + 0.5, pillW - 1, pillH - 1);
+              hud.fillStyle = isHov ? '#070b13' : '#94a3b8';
+              hud.textAlign = 'center';
+              hud.fillText(label, px + pillW * 0.5, py + pillH * 0.74);
+              state.stubHits.push({ x: px, y: py, w: pillW, h: pillH, cell_id: n.cell_id, dir: 'out', count: n.hidden_out, cellName: n.name, cellType: n.type });
+            }
+            hud.shadowBlur = 4;
           }
           hud.textAlign = 'left';
         }
@@ -963,15 +1024,26 @@
     el.style.display = 'block';
     const sTxt = node.slack > 500 ? 'N/A' : node.slack.toFixed(4) + ' ns';
     const isPort = node.cell_id < 0 || node.cat === 3 || node.cat === 4;
+    const expBtns = (!isPort && ((node.hidden_in || 0) > 0 || (node.hidden_out || 0) > 0))
+      ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">` +
+        ((node.hidden_in || 0) > 0 ? `<button id="btnExpIn">« Expand Fanin (+${node.hidden_in})</button>` : '') +
+        ((node.hidden_out || 0) > 0 ? `<button id="btnExpOut">Expand Fanout (+${node.hidden_out}) »</button>` : '') +
+        `</div>`
+      : '';
     el.innerHTML =
       `<div style="color:#38bdf8;font-weight:700">${node.type} <span style="color:#94a3b8">[${node.vt || ''}]</span></div>` +
       `<div style="color:#e5edf8;word-break:break-all;margin:2px 0">${node.name}</div>` +
       `<div>Slack: <b class="${node.slack < 0 ? 'viol' : 'ok'}">${sTxt}</b> · Arr: <b>${(node.arrival||0).toFixed(4)} ns</b></div>` +
       (isPort ? `<div class="hint" style="margin-top:4px">Top-level primary module port</div>`
               : `<div>Delay: <b>${((node.delay||0)*1000).toFixed(1)} ps</b> · Slew: <b>${((node.slew||0)*1000).toFixed(1)} ps</b> · Load: <b>${((node.load||0)*1000).toFixed(1)} fF</b></div>` +
+                expBtns +
                 `<div style="margin-top:6px"><button id="btnCenterCone">Center Schematic Cone on Cell</button></div>`);
     const btn = document.getElementById('btnCenterCone');
     if (btn) btn.onclick = () => loadCellCone(node.name);
+    const bIn = document.getElementById('btnExpIn');
+    if (bIn) bIn.onclick = () => expandCellStub(node.cell_id, 'in');
+    const bOut = document.getElementById('btnExpOut');
+    if (bOut) bOut.onclick = () => expandCellStub(node.cell_id, 'out');
   }
 
   // Give each gate classic IEEE/ANSI symbol proportions centered on its Sugiyama slot
@@ -1008,7 +1080,10 @@
 
   async function loadPathCone(idx) {
     state.mode = 'schematic';
+    state.coneMode = 'path';
+    state.coneCellName = '';
     state.selectedPath = idx;
+    state.hoverStub = null;
     document.getElementById('btnSchematic').classList.add('active');
     document.getElementById('btnOverview').classList.remove('active');
     document.querySelectorAll('.path-item').forEach((el, i) => el.classList.toggle('selected', i === idx));
@@ -1018,7 +1093,7 @@
     const res = await fetch(`/api/cone?path=${idx}&depth=${state.depth}${gq}`);
     state.cone = await res.json();
     normalizeConeSymbols(state.cone);
-    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (RMB drag: zoom box · F: fit · dbl-click: pivot)`;
+    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (click « +N / +N » to expand · RMB drag: zoom · F: fit)`;
     uploadSchematicToGPU();
     updateLegend();
     fitView();
@@ -1026,14 +1101,39 @@
 
   async function loadCellCone(cellName) {
     state.mode = 'schematic';
+    state.coneMode = 'cell';
+    state.coneCellName = cellName;
+    state.hoverStub = null;
     document.getElementById('btnSchematic').classList.add('active');
     document.getElementById('btnOverview').classList.remove('active');
     const res = await fetch(`/api/cone?cell=${encodeURIComponent(cellName)}&depth=${state.depth}`);
     state.cone = await res.json();
     normalizeConeSymbols(state.cone);
-    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets`;
+    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (click « +N / +N » to expand · F: fit)`;
     uploadSchematicToGPU();
     updateLegend();
+    fitView();
+  }
+
+  async function expandCellStub(cellId, dir) {
+    if (cellId < 0) return;
+    const ids = state.cone.nodes.filter(n => n.cell_id >= 0).map(n => n.cell_id);
+    const extraParam = ids.length ? `&extra=${ids.join(',')}` : '';
+    const expParam = dir === 'in' ? `&expand_in=${cellId}` : `&expand_out=${cellId}`;
+    let baseUrl = '';
+    if (state.coneMode === 'cell' && state.coneCellName) {
+      baseUrl = `/api/cone?cell=${encodeURIComponent(state.coneCellName)}&depth=${state.depth}`;
+    } else {
+      const gq = state.selectedGroup && state.selectedGroup !== 'ALL'
+        ? `&group=${encodeURIComponent(state.selectedGroup)}` : '';
+      baseUrl = `/api/cone?path=${state.selectedPath}&depth=${state.depth}${gq}`;
+    }
+    const res = await fetch(baseUrl + extraParam + expParam);
+    state.cone = await res.json();
+    state.hoverStub = null;
+    normalizeConeSymbols(state.cone);
+    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (expanded · click « +N / +N » for more · F: fit)`;
+    uploadSchematicToGPU();
     fitView();
   }
 
@@ -1146,6 +1246,29 @@
     if (state.dragging || state.boxZoom.active) return;
     const tip = document.getElementById('tooltip');
     if (state.mode === 'schematic') {
+      // Check interactive off-page stub badges (« +N / +N ») first
+      let sHit = null;
+      for (const s of state.stubHits) {
+        if (e.offsetX >= s.x && e.offsetX <= s.x + s.w && e.offsetY >= s.y && e.offsetY <= s.y + s.h) {
+          sHit = s; break;
+        }
+      }
+      const stubChanged = (sHit?.cell_id !== state.hoverStub?.cell_id) || (sHit?.dir !== state.hoverStub?.dir);
+      state.hoverStub = sHit;
+      if (stubChanged) renderHUD();
+      if (sHit) {
+        state.hoverNode = null;
+        glCanvas.style.cursor = 'pointer';
+        tip.style.display = 'block';
+        tip.style.left = Math.min(glCanvas.clientWidth - 360, e.offsetX + 14) + 'px';
+        tip.style.top  = Math.min(glCanvas.clientHeight - 80, e.offsetY + 14) + 'px';
+        const dirTxt = sHit.dir === 'in' ? 'hidden upstream fanin driver(s)' : 'hidden downstream fanout load(s)';
+        tip.innerHTML = `<b style="color:#38bdf8">Click to expand +${sHit.count} ${dirTxt}</b><br/>` +
+                        `${sHit.cellType} (${sHit.cellName})`;
+        return;
+      }
+      glCanvas.style.cursor = '';
+
       const wpt = screenToWorld(e.offsetX, e.offsetY);
       let hit = null;
       for (const n of state.cone.nodes) {
@@ -1154,17 +1277,21 @@
       state.hoverNode = hit;
       if (hit) {
         const sTxt = hit.slack > 500 ? 'N/A' : hit.slack.toFixed(4) + ' ns';
+        const hidTxt = (hit.hidden_in || hit.hidden_out)
+          ? `<br/><span style="color:#7dd3fc">Cone boundary: +${hit.hidden_in||0} hidden fanin · +${hit.hidden_out||0} hidden fanout</span>` : '';
         tip.style.display = 'block';
         tip.style.left = Math.min(glCanvas.clientWidth - 360, e.offsetX + 14) + 'px';
-        tip.style.top  = Math.min(glCanvas.clientHeight - 110, e.offsetY + 14) + 'px';
+        tip.style.top  = Math.min(glCanvas.clientHeight - 120, e.offsetY + 14) + 'px';
         tip.innerHTML =
           `<b style="color:#38bdf8">${hit.type}</b> (${hit.vt})<br/>${hit.name}<br/>` +
           `Slack: <b>${sTxt}</b> · Arr: ${hit.arrival.toFixed(4)} ns<br/>` +
-          `Dly: ${(hit.delay*1000).toFixed(1)} ps · Slew: ${(hit.slew*1000).toFixed(1)} ps · Load: ${(hit.load*1000).toFixed(1)} fF`;
+          `Dly: ${(hit.delay*1000).toFixed(1)} ps · Slew: ${(hit.slew*1000).toFixed(1)} ps · Load: ${(hit.load*1000).toFixed(1)} fF` +
+          hidTxt;
       } else {
         tip.style.display = 'none';
       }
     } else {
+      glCanvas.style.cursor = '';
       tip.style.display = 'none';
     }
   });
@@ -1206,7 +1333,9 @@
 
   glCanvas.addEventListener('click', async (e) => {
     if (state.dragMoved) return;
-    if (state.mode === 'schematic' && state.hoverNode) {
+    if (state.mode === 'schematic' && state.hoverStub) {
+      await expandCellStub(state.hoverStub.cell_id, state.hoverStub.dir);
+    } else if (state.mode === 'schematic' && state.hoverNode) {
       showCellInspector(state.hoverNode);
     } else if (state.mode === 'overview') {
       const wpt = screenToWorld(e.offsetX, e.offsetY);
