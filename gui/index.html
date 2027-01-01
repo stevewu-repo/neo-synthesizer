@@ -893,7 +893,8 @@
         pushOrth(x1, y1 + 1.4, midX + 1.4, y2 + 1.4, x2, r * 0.85, g * 0.85, b);
         state.busLabels.push({ x: (x1 + midX) * 0.5, y: y1, width: e.width, net: e.net || '' });
       }
-      state.pinArrows.push({ x: x2, y: y2, dir: (x2 >= midX ? 1 : -1), color: cssCol });
+      // Destination pin x2 is always an input on the left edge, so arrow always points inward (right).
+      state.pinArrows.push({ x: x2, y: y2, dir: 1, color: cssCol });
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, lineVBO);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineFloats), gl.DYNAMIC_DRAW);
