@@ -450,6 +450,22 @@ bool bitblast_cell(Module& mod, const Cell& c, const BitblastConfig& cfg, PassRe
             return true;
         }
 
+        case CellKind::Dlatch: {
+            const uint32_t w = c.port("Q").width();
+            if (w <= 1) return false;
+            auto d = c.port("D").to_bits();
+            auto q = c.port("Q").to_bits();
+            SigSpec en = c.port("EN");
+            auto params = c.params;
+            params["WIDTH"] = ConstBits::from_uint(1, 32);
+            for (uint32_t i = 0; i < w; ++i) {
+                mod.add_cell(c.name + "_" + std::to_string(i), CellKind::Dlatch,
+                             {{"EN", en}, {"D", SigSpec(d[i])}, {"Q", SigSpec(q[i])}},
+                             params, {}, c.loc);
+            }
+            return true;
+        }
+
         case CellKind::Sdff: {
             const uint32_t w = c.port("Q").width();
             auto d = c.port("D").to_bits();

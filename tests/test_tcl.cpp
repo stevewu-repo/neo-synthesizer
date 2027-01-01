@@ -15,6 +15,12 @@
 
 #include "test_framework.hpp"
 
+#include "neo/formal/cec.hpp"
+#include "neo/frontend/slang_frontend.hpp"
+#include "neo/passes/bitblast.hpp"
+#include "neo/passes/opt_clean.hpp"
+#include "neo/passes/pass.hpp"
+#include "neo/passes/proc_lower.hpp"
 #include "neo/sta/incremental_sta.hpp"
 #include "neo/tcl/tcl_shell.hpp"
 
@@ -570,5 +576,273 @@ NEO_TEST(incremental_sta_matches_full_sta_on_cell_sizing) {
         if (tested_resize) break;
     }
     NEO_EXPECT(tested_resize);
+}
+
+NEO_TEST(latch_synthesis_dlh_dll_and_formal_cec) {
+    namespace fs = std::filesystem;
+    const fs::path sv_path = fs::temp_directory_path() / "neo_test_latch_bank.sv";
+    {
+        std::ofstream ofs(sv_path);
+        ofs << "module latch_bank(\n"
+            << "  input  logic       en,\n"
+            << "  input  logic       gn,\n"
+            << "  input  logic       rst,\n"
+            << "  input  logic [3:0] a,\n"
+            << "  input  logic [3:0] b,\n"
+            << "  output logic [3:0] q_h,\n"
+            << "  output logic [3:0] q_l,\n"
+            << "  output logic [1:0] q_r\n"
+            << ");\n"
+            << "  always_latch begin\n"
+            << "    if (en) q_h = a ^ b;\n"
+            << "  end\n"
+            << "  always_latch begin\n"
+            << "    if (!gn) q_l = a & b;\n"
+            << "  end\n"
+            << "  always_latch begin\n"
+            << "    if (rst) q_r = 2'b00;\n"
+            << "    else if (en) q_r = a[1:0] | b[1:0];\n"
+            << "  end\n"
+            << "endmodule\n";
+    }
+
+    // Build golden bit-level generic IR (ProcLower + Bitblast) for formal SAT CEC.
+    frontend::SlangFrontend fe;
+    frontend::FrontendOptions fe_opts;
+    fe_opts.files = {sv_path.string()};
+    fe_opts.top_module = "latch_bank";
+    auto fe_res = fe.load(fe_opts);
+    NEO_EXPECT(fe_res.ok);
+    ir::Design gold_design = std::move(fe_res.design);
+    passes::PassManager gold_pm;
+    gold_pm.add<passes::ProcLowerPass>();
+    gold_pm.add<passes::BitblastPass>();
+    auto gpr = gold_pm.run(gold_design);
+    NEO_EXPECT(gpr.ok);
+
+    std::vector<fs::path> libs_to_test = {
+        fs::path(NEO_LIBS_DIR) / "neo_asic_typical.lib",
+        fs::path(NEO_LIBS_DIR).parent_path() / "pdk/nangate45/lib/NangateOpenCellLibrary_typical.lib",
+    };
+
+    for (const auto& lib_path : libs_to_test) {
+        if (!fs::exists(lib_path)) continue;
+        std::ostringstream out, err;
+        tcl::TclShell sh(&out, &err);
+        std::ostringstream sc;
+        sc << "read_liberty {" << lib_path.string() << "}\n"
+           << "analyze -format sverilog {" << sv_path.string() << "}\n"
+           << "elaborate latch_bank\n"
+           << "create_clock -name en -period 2.00 [get_ports en]\n"
+           << "create_clock -name gn -period 2.00 [get_ports gn]\n"
+           << "set_input_delay 0.10 -max -clock en [get_ports {a b rst}]\n"
+           << "set_output_delay 0.10 -max -clock en [get_ports {q_h q_l q_r}]\n"
+           << "compile\n"
+           << "report_area\n"
+           << "report_qor\n";
+        auto res = sh.eval(sc.str());
+        NEO_EXPECT(res.ok);
+        NEO_EXPECT(sh.last_sta_report().has_value());
+        NEO_EXPECT(sh.last_sta_report()->latch_cells == 10);
+
+        uint32_t dlh_cnt = 0, dll_cnt = 0;
+        const ir::Module& gate_mod = *sh.design().top();
+        const tech::LibertyLibrary& lib = *sh.library();
+        for (const auto& c : gate_mod.cells) {
+            if (c.kind != ir::CellKind::TargetCell) continue;
+            const auto* lc = lib.find_cell(c.type_name);
+            if (!lc || !lc->is_latch || !lc->latch.has_value()) continue;
+            if (lc->latch->enable_active_high) ++dlh_cnt;
+            else ++dll_cnt;
+        }
+        NEO_EXPECT(dlh_cnt == 6); // 4 from q_h + 2 from q_r
+        NEO_EXPECT(dll_cnt == 4); // 4 from q_l
+
+        // Verify Nangate45 latch sizing family discovery (DLH_X1 <-> DLH_X2).
+        if (const auto* dlh1 = lib.find_cell("DLH_X1"); dlh1 && lib.find_cell("DLH_X2")) {
+            auto eqs = lib.equivalent_cells(*dlh1);
+            NEO_EXPECT(eqs.size() >= 2);
+        }
+
+        // Formal SAT equivalence check between golden RTL and mapped DLH/DLL netlist.
+        auto eq = formal::check_equiv(*gold_design.top(), gate_mod, &lib);
+        NEO_EXPECT(eq.status == formal::EquivStatus::Equivalent);
+        NEO_EXPECT(eq.checked_dff_bits == 10);
+    }
+
+    fs::remove(sv_path);
+}
+
+NEO_TEST(sta_latch_time_borrowing_and_max_time_borrow) {
+    namespace fs = std::filesystem;
+    const fs::path sv_path  = fs::temp_directory_path() / "neo_test_latch_borrow.sv";
+    const fs::path sdc_path = fs::temp_directory_path() / "neo_test_latch_borrow.sdc";
+    {
+        std::ofstream ofs(sv_path);
+        ofs << "module latch_pipe_borrow(\n"
+            << "  input  logic       clk,\n"
+            << "  input  logic [7:0] a,\n"
+            << "  input  logic [7:0] b,\n"
+            << "  output logic [7:0] q_out\n"
+            << ");\n"
+            << "  logic [7:0] ra, rb, s1, lat_q;\n"
+            << "  always_ff @(posedge clk) begin\n"
+            << "    ra <= a;\n"
+            << "    rb <= b;\n"
+            << "  end\n"
+            << "  // Deep Stage 1 (> half-cycle) feeds active-low transparent latch DLL_X1.\n"
+            << "  assign s1 = ((ra + rb) + (ra ^ 8'h5A)) ^ ((ra - rb) + (rb ^ 8'hA5));\n"
+            << "  always_latch begin\n"
+            << "    if (!clk) lat_q = s1;\n"
+            << "  end\n"
+            << "  // Fast Stage 2 (single inverter) absorbs borrowed time before posedge DFF.\n"
+            << "  always_ff @(posedge clk) begin\n"
+            << "    q_out <= ~lat_q;\n"
+            << "  end\n"
+            << "endmodule\n";
+    }
+
+    const fs::path lib_path = fs::path(NEO_LIBS_DIR) / "neo_asic_typical.lib";
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path.string() << "}\n"
+       << "analyze -format sverilog {" << sv_path.string() << "}\n"
+       << "elaborate latch_pipe_borrow\n"
+       << "create_clock -name clk -period 4.00 [get_ports clk]\n"
+       << "set_input_delay 0.05 -max -clock clk [get_ports {a b}]\n"
+       << "set_output_delay 0.05 -max -clock clk [get_ports q_out]\n"
+       << "compile\n"
+       << "report_timing -max_paths 4\n";
+    auto r0 = sh.eval(sc.str());
+    NEO_EXPECT(r0.ok);
+    NEO_EXPECT(sh.last_sta_report().has_value());
+    NEO_EXPECT(sh.last_sta_report()->latch_cells == 8);
+
+    // Measure Stage-1 arrival at the latch D endpoint from the relaxed run, then pick a clock
+    // period T where T/2 < arr_s1 < T - stage2_delay so DLL_X1 MUST borrow time to close!
+    double arr_s1 = 0.0;
+    for (const auto& tp : sh.last_sta_report()->top_paths) {
+        if (tp.is_latch_endpoint) arr_s1 = std::max(arr_s1, tp.data_arrival_ns);
+    }
+    NEO_EXPECT(arr_s1 > 0.20);
+    const double period_borrow = arr_s1 * 1.45; // T/2 = 0.725 * arr_s1 -> needs 0.275 * arr_s1 borrow!
+
+    out.str("");
+    std::ostringstream sc_borrow;
+    sc_borrow << "create_clock -name clk -period " << period_borrow << " [get_ports clk]\n"
+              << "report_timing -max_paths 5\n";
+    auto r1 = sh.eval(sc_borrow.str());
+    NEO_EXPECT(r1.ok);
+    const auto& rep_borrow = *sh.last_sta_report();
+    NEO_EXPECT(rep_borrow.max_time_borrowed_ns > 0.05);
+    NEO_EXPECT(rep_borrow.min_slack_ns >= -1e-5); // Both Stage 1 (borrowed) and Stage 2 PASS!
+    NEO_EXPECT(out.str().find("time borrowed from endpoint") != std::string::npos);
+
+    // Disabling time borrowing via set_max_time_borrow 0.0 must expose the Stage-1 setup violation.
+    auto r2 = sh.eval("set_max_time_borrow 0.0\nreport_qor\n");
+    NEO_EXPECT(r2.ok);
+    const auto& rep_noborrow = *sh.last_sta_report();
+    NEO_EXPECT(rep_noborrow.max_time_borrowed_ns < 1e-6);
+    NEO_EXPECT(rep_noborrow.min_slack_ns < -0.05);
+
+    // Capping time borrowing below the required amount clamps borrowed time and round-trips SDC.
+    auto r3 = sh.eval("set_max_time_borrow 0.05\nreport_qor\nwrite_sdc {" + sdc_path.string() + "}\n");
+    NEO_EXPECT(r3.ok);
+    const auto& rep_cap = *sh.last_sta_report();
+    NEO_EXPECT(rep_cap.max_time_borrowed_ns <= 0.05 + 1e-6);
+    NEO_EXPECT(rep_cap.min_slack_ns < -0.01);
+
+    // Re-read the emitted SDC and verify set_max_time_borrow round-tripped cleanly.
+    std::ostringstream sdc_text;
+    {
+        std::ifstream ifs(sdc_path);
+        sdc_text << ifs.rdbuf();
+    }
+    NEO_EXPECT(sdc_text.str().find("set_max_time_borrow 0.05 [current_design]") != std::string::npos);
+    // Clear borrowing cap, reload from SDC, and confirm the 0.05 ns cap is restored.
+    auto r4 = sh.eval("set_max_time_borrow 9.0\nread_sdc {" + sdc_path.string() + "}\nreport_qor\n");
+    NEO_EXPECT(r4.ok);
+    NEO_EXPECT(sh.last_sta_report()->max_time_borrowed_ns <= 0.05 + 1e-6);
+
+    fs::remove(sv_path);
+    fs::remove(sdc_path);
+}
+
+NEO_TEST(sta_dlh_latch_borrowing_and_hold_check) {
+    namespace fs = std::filesystem;
+    const fs::path sv_path = fs::temp_directory_path() / "neo_test_dlh_borrow.sv";
+    {
+        std::ofstream ofs(sv_path);
+        ofs << "module dlh_pipe(\n"
+            << "  input  logic       clk,\n"
+            << "  input  logic [7:0] a,\n"
+            << "  input  logic [7:0] b,\n"
+            << "  output logic [7:0] q_out\n"
+            << ");\n"
+            << "  logic [7:0] ra, rb, s1, lat_q;\n"
+            << "  always_ff @(posedge clk) begin\n"
+            << "    ra <= a;\n"
+            << "    rb <= b;\n"
+            << "  end\n"
+            << "  assign s1 = ((ra + rb) + (ra ^ 8'h3C)) ^ ((ra - rb) + (rb ^ 8'hC3));\n"
+            << "  always_latch begin\n"
+            << "    if (clk) lat_q = s1;\n"
+            << "  end\n"
+            << "  always_ff @(posedge clk) begin\n"
+            << "    q_out <= ~lat_q;\n"
+            << "  end\n"
+            << "endmodule\n";
+    }
+
+    const fs::path lib_path =
+        fs::path(NEO_LIBS_DIR).parent_path() / "pdk/nangate45/lib/NangateOpenCellLibrary_typical.lib";
+    const fs::path use_lib = fs::exists(lib_path)
+                                 ? lib_path
+                                 : (fs::path(NEO_LIBS_DIR) / "neo_asic_typical.lib");
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << use_lib.string() << "}\n"
+       << "analyze -format sverilog {" << sv_path.string() << "}\n"
+       << "elaborate dlh_pipe\n"
+       << "create_clock -name clk -period 4.00 [get_ports clk]\n"
+       << "set_input_delay 0.05 -max -clock clk [get_ports {a b}]\n"
+       << "set_output_delay 0.05 -max -clock clk [get_ports q_out]\n"
+       << "compile\n"
+       << "report_timing -max_paths 4\n";
+    auto r0 = sh.eval(sc.str());
+    NEO_EXPECT(r0.ok);
+    NEO_EXPECT(sh.last_sta_report()->latch_cells == 8);
+
+    double arr_s1 = 0.0;
+    for (const auto& tp : sh.last_sta_report()->top_paths) {
+        if (tp.is_latch_endpoint) arr_s1 = std::max(arr_s1, tp.data_arrival_ns);
+    }
+    NEO_EXPECT(arr_s1 > 0.10);
+
+    // Active-high DLH_X1 opens at T and closes at 1.5*T; pick T = 0.85 * arr_s1 so Stage 1
+    // borrows ~0.15 * arr_s1 into [T, 1.5*T] and still passes setup on both stages!
+    const double period_borrow = arr_s1 * 0.85;
+    out.str("");
+    std::ostringstream sc1;
+    sc1 << "create_clock -name clk -period " << period_borrow << " [get_ports clk]\n"
+        << "report_timing -max_paths 4\n"
+        << "report_timing -delay_type min -max_paths 2\n";
+    auto r1 = sh.eval(sc1.str());
+    NEO_EXPECT(r1.ok);
+    const auto& rep1 = *sh.last_sta_report();
+    NEO_EXPECT(rep1.max_time_borrowed_ns > 0.02);
+    NEO_EXPECT(rep1.min_slack_ns >= -1e-5);
+    NEO_EXPECT(!rep1.hold_top_paths.empty());
+    NEO_EXPECT(out.str().find("time borrowed from endpoint") != std::string::npos);
+
+    // Disabling borrowing causes Stage-1 setup failure at the DLH opening edge.
+    auto r2 = sh.eval("set_max_time_borrow 0.0\nreport_qor\n");
+    NEO_EXPECT(r2.ok);
+    NEO_EXPECT(sh.last_sta_report()->min_slack_ns < -0.02);
+
+    fs::remove(sv_path);
 }
 #endif

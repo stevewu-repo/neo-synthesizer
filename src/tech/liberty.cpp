@@ -1073,6 +1073,39 @@ private:
         return ff;
     }
 
+    LibertyLatchInfo parse_latch(const std::vector<std::string>& args) {
+        LibertyLatchInfo lat;
+        if (args.size() >= 1) lat.iq_name = args[0];
+        if (args.size() >= 2) lat.iqn_name = args[1];
+        while (pos_ < n_) {
+            skip_ws_comments();
+            if (pos_ >= n_ || src_[pos_] == '}') { if (pos_ < n_) ++pos_; break; }
+            if (src_[pos_] == ';') { ++pos_; continue; }
+            std::string_view key = read_ident();
+            skip_ws_comments();
+            if (pos_ < n_ && src_[pos_] == ':') {
+                ++pos_;
+                std::string val = read_simple_value();
+                if (key == "enable") {
+                    parse_signal_polarity(val, lat.enable_pin, lat.enable_active_high);
+                } else if (key == "data_in") {
+                    lat.data_pin = val;
+                } else if (key == "clear") {
+                    lat.has_clear = true;
+                    parse_signal_polarity(val, lat.clear_pin, lat.clear_active_high);
+                } else if (key == "preset") {
+                    lat.has_preset = true;
+                    parse_signal_polarity(val, lat.preset_pin, lat.preset_active_high);
+                }
+            } else if (pos_ < n_ && src_[pos_] == '(') {
+                skip_paren_and_optional_block();
+            } else {
+                ++pos_;
+            }
+        }
+        return lat;
+    }
+
     LibertyPin parse_bus(const std::string& bus_name, const LibertyLibrary& lib) {
         LibertyPin pin;
         pin.name = bus_name;
@@ -1178,11 +1211,18 @@ private:
                         cell.is_sequential = true;
                         cell.ff = parse_ff(fargs);
                     }
-                } else if (key == "latch" || key == "statetable" || key == "ff_bank" ||
+                } else if (key == "latch") {
+                    auto largs = read_paren_args();
+                    if (consume_char('{')) {
+                        cell.is_sequential = true;
+                        cell.is_latch = true;
+                        cell.latch = parse_latch(largs);
+                    }
+                } else if (key == "statetable" || key == "ff_bank" ||
                            key == "latch_bank" || key == "test_cell") {
                     if (key == "statetable") {
                         has_statetable = true;
-                    } else if (key == "latch" || key == "ff_bank" || key == "latch_bank") {
+                    } else if (key == "ff_bank" || key == "latch_bank") {
                         has_disallowed_construct = true;
                     }
                     skip_paren_and_optional_block();
@@ -1398,6 +1438,34 @@ double LibertyCell::clk_to_q_delay(double load_cap_pf, double clk_slew_ns) const
 double LibertyCell::clk_to_q_slew(double load_cap_pf, double clk_slew_ns) const {
     return std::max(clk_to_q_slew_rf(0, load_cap_pf, clk_slew_ns),
                     clk_to_q_slew_rf(1, load_cap_pf, clk_slew_ns));
+}
+
+double LibertyCell::d_to_q_delay_rf(int out_rf, double load_cap_pf, double data_slew_ns) const {
+    const LibertyPin* outp = primary_output();
+    if (!outp) return 0.06;
+    const std::string dpin = latch.has_value() ? latch->data_pin : std::string("D");
+    double worst = -1.0;
+    for (const auto& arc : outp->timing_arcs) {
+        if (arc.related_pin == dpin &&
+            arc.timing_type != "rising_edge" && arc.timing_type != "falling_edge") {
+            worst = std::max(worst, arc.delay(out_rf, load_cap_pf, data_slew_ns));
+        }
+    }
+    return worst >= 0.0 ? worst : clk_to_q_delay_rf(out_rf, load_cap_pf, data_slew_ns);
+}
+
+double LibertyCell::d_to_q_slew_rf(int out_rf, double load_cap_pf, double data_slew_ns) const {
+    const LibertyPin* outp = primary_output();
+    if (!outp) return 0.03;
+    const std::string dpin = latch.has_value() ? latch->data_pin : std::string("D");
+    double worst = -1.0;
+    for (const auto& arc : outp->timing_arcs) {
+        if (arc.related_pin == dpin &&
+            arc.timing_type != "rising_edge" && arc.timing_type != "falling_edge") {
+            worst = std::max(worst, arc.transition(out_rf, load_cap_pf, data_slew_ns));
+        }
+    }
+    return worst >= 0.0 ? worst : clk_to_q_slew_rf(out_rf, load_cap_pf, data_slew_ns);
 }
 
 double LibertyCell::setup_time_rf(const std::string& pin_name,
@@ -1761,6 +1829,32 @@ std::vector<const LibertyCell*> LibertyLibrary::equivalent_cells(const LibertyCe
 
     if (cell.is_sequential) {
         auto outs0 = cell.output_pins();
+        if (cell.is_latch && cell.latch.has_value()) {
+            for (const auto& cand : cells) {
+                if (cand.dont_use || !cand.is_latch || !cand.latch.has_value()) continue;
+                auto cand_outs = cand.output_pins();
+                if (cand_outs.size() != outs0.size()) continue;
+                bool same_outs = true;
+                for (const auto* op : outs0) {
+                    if (!cand.find_pin(op->name)) { same_outs = false; break; }
+                }
+                if (!same_outs) continue;
+                if (cand.latch->enable_active_high == cell.latch->enable_active_high &&
+                    cand.latch->has_clear == cell.latch->has_clear &&
+                    cand.latch->clear_active_high == cell.latch->clear_active_high &&
+                    cand.latch->has_preset == cell.latch->has_preset &&
+                    cand.latch->preset_active_high == cell.latch->preset_active_high &&
+                    cand.latch->enable_pin == cell.latch->enable_pin &&
+                    cand.latch->data_pin == cell.latch->data_pin &&
+                    cand.primary_output() && cand.primary_output()->name == out0->name) {
+                    eq.push_back(&cand);
+                }
+            }
+            std::sort(eq.begin(), eq.end(), [](const LibertyCell* a, const LibertyCell* b) {
+                return a->area < b->area;
+            });
+            return eq;
+        }
         for (const auto& cand : cells) {
             if (cand.dont_use || !cand.is_sequential) continue;
             if (!cand.ff.has_value() || !cell.ff.has_value()) continue;

@@ -175,10 +175,16 @@ std::string StaReport::format_report_timing(uint32_t max_paths,
                 oss << "  " << std::left << std::setw(48) << "library hold time"
                     << std::right << std::setw(10) << tp.hold_ns
                     << std::setw(10) << running_req << "\n";
-            } else if (!tp.endpoint_is_port && !tp.is_hold && tp.setup_ns > 0.0) {
+            } else if (!tp.endpoint_is_port && !tp.is_hold && !tp.is_latch_endpoint && tp.setup_ns > 0.0) {
                 running_req -= tp.setup_ns;
                 oss << "  " << std::left << std::setw(48) << "library setup time"
                     << std::right << std::setw(10) << (-tp.setup_ns)
+                    << std::setw(10) << running_req << "\n";
+            }
+            if (tp.time_borrowed_ns > 1e-9) {
+                running_req += tp.time_borrowed_ns;
+                oss << "  " << std::left << std::setw(48) << "time borrowed from endpoint"
+                    << std::right << std::setw(10) << tp.time_borrowed_ns
                     << std::setw(10) << running_req << "\n";
             }
             oss << "  " << std::left << std::setw(48) << "data required time"
@@ -785,6 +791,7 @@ StaReport analyze(const ir::Module& mod,
             if (!lc) continue;
             std::string clk_pin;
             if (lc->is_clock_gate && lc->icg.has_value()) clk_pin = lc->icg->clk_pin;
+            else if (lc->is_latch && lc->latch.has_value()) clk_pin = lc->latch->enable_pin;
             else if (lc->is_sequential && lc->ff.has_value()) clk_pin = lc->ff->clocked_on;
             else if (mod.cells[i].kind == CellKind::Instance) {
                 for (const auto& p : lc->pins) {
@@ -908,9 +915,48 @@ StaReport analyze(const ir::Module& mod,
             }
         }
     }
+    // Track transparent latches for Tier-1/Tier-2 iterative time borrowing.
+    struct LatchState {
+        CellId cid           = kInvalidId;
+        int clk_idx          = 0;
+        bool en_pos          = true;
+        double period        = 1.0;
+        double t_open_cap    = 1.0; // incoming opening edge (T for DLH, T/2 for DLL)
+        double t_launch_base = 0.0; // outgoing launch base  (0 for DLH, T/2 for DLL)
+        double window_ns     = 0.5; // transparent window duration
+        double borrowed_ns   = 0.0;
+        double max_borrow_ns = 0.0;
+    };
+    std::vector<LatchState> latches;
+    std::unordered_map<CellId, size_t> cell_to_latch_idx;
+
     for (size_t i = 0; i < mod.cells.size(); ++i) {
         const LibertyCell* lc = lcells[i];
         if (!lc) continue;
+        if (lc->is_latch && lc->latch.has_value()) {
+            const int cclk_l = cell_clock_idx[i];
+            const std::string& lclk_nm = clock_names[static_cast<size_t>(cclk_l)];
+            const double per = sdc ? sdc->effective_clock_period(cfg.clock_period_ns, lclk_nm) : eff_period;
+            double fall_edge = per * 0.5;
+            if (sdc) {
+                if (const auto* cd = sdc->find_clock(lclk_nm); cd && cd->fall_edge_ns > 0.0) {
+                    fall_edge = cd->fall_edge_ns;
+                }
+            }
+            const bool en_pos = lc->latch->enable_active_high;
+            LatchState ls;
+            ls.cid           = static_cast<CellId>(i);
+            ls.clk_idx       = cclk_l;
+            ls.en_pos        = en_pos;
+            ls.period        = per;
+            ls.window_ns     = en_pos ? fall_edge : std::max(0.0, per - fall_edge);
+            ls.t_open_cap    = en_pos ? per : fall_edge;
+            ls.t_launch_base = en_pos ? 0.0 : fall_edge;
+            ls.max_borrow_ns = ls.window_ns;
+            cell_to_latch_idx[ls.cid] = latches.size();
+            latches.push_back(ls);
+            rep.latch_cells++;
+        }
         const int cclk = cell_clock_idx[i];
         const int reg_tid = cclk * 2;
         const double clk_sl_i = sdc ? sdc->effective_clock_slew(cfg.clock_slew_ns, clock_names[cclk])
@@ -1013,16 +1059,20 @@ StaReport analyze(const ir::Module& mod,
                 }
                 return worst > 0.0 ? worst : lc->clk_to_q_slew_rf(rf, cap, clk_sl_i);
             };
-            Rf2 tcq     = {pin_tcq_rf(0, false), pin_tcq_rf(1, false)};
-            Rf2 tcq_min = {pin_tcq_rf(0, true),  pin_tcq_rf(1, true)};
-            Rf2 qsl     = {pin_qsl_rf(0),        pin_qsl_rf(1)};
+            const double launch_base =
+                (lc->is_latch && cell_to_latch_idx.contains(static_cast<CellId>(i)))
+                    ? latches[cell_to_latch_idx[static_cast<CellId>(i)]].t_launch_base
+                    : 0.0;
+            Rf2 tcq     = {launch_base + pin_tcq_rf(0, false), launch_base + pin_tcq_rf(1, false)};
+            Rf2 tcq_min = {launch_base + pin_tcq_rf(0, true),  launch_base + pin_tcq_rf(1, true)};
+            Rf2 qsl     = {pin_qsl_rf(0),                      pin_qsl_rf(1)};
             arrival[bk]        = tcq;
             slew[bk]           = qsl;
             startpoint[bk]     = {mod.cells[i].name, mod.cells[i].name};
             start_in_delay[bk] = {0.0, 0.0};
             pred[bk] = {
-                PredInfo{false, static_cast<CellId>(i), bk, 0, tcq[0], cap, qsl[0], 0.0, wc},
-                PredInfo{false, static_cast<CellId>(i), bk, 1, tcq[1], cap, qsl[1], 0.0, wc},
+                PredInfo{false, static_cast<CellId>(i), bk, 0, pin_tcq_rf(0, false), cap, qsl[0], 0.0, wc},
+                PredInfo{false, static_cast<CellId>(i), bk, 1, pin_tcq_rf(1, false), cap, qsl[1], 0.0, wc},
             };
             {
                 auto& ts = find_or_add_slot(tag_slots[bk], reg_tid);
@@ -1048,6 +1098,7 @@ StaReport analyze(const ir::Module& mod,
         }
     }
 
+    auto run_comb_topo_pass = [&]() {
     for (CellId cid : topo) {
         const Cell& c = mod.cells[cid];
         const LibertyCell* lc = lcells[cid];
@@ -1257,6 +1308,84 @@ StaReport analyze(const ir::Module& mod,
             }
         }
     }
+    }; // end run_comb_topo_pass
+
+    run_comb_topo_pass();
+
+    // Tier-2 Transparent Latch Time Borrowing: iterative relaxation across latch stages
+    // (converges in 1-2 passes for 1-latch pipelines and is cycle-safe for latch loops).
+    if (!latches.empty()) {
+        for (int b_iter = 0; b_iter < 6; ++b_iter) {
+            bool any_borrowed_changed = false;
+            for (auto& ls : latches) {
+                const Cell& c = mod.cells[ls.cid];
+                const LibertyCell* lc = lcells[ls.cid];
+                if (!lc || !lc->latch.has_value()) continue;
+                const std::string& dpin = lc->latch->data_pin;
+                auto dpit = c.ports.find(dpin);
+                if (dpit == c.ports.end() || dpit->second.empty() || !dpit->second.bit(0).is_wire()) continue;
+                SigBit db = dpit->second.bit(0);
+                BitKey dbk = resolve(BitKey{*db.wire, db.offset});
+                if (case_const.contains(dbk)) continue;
+
+                const LibertyPin* dp = lc->find_pin(dpin);
+                const double wd_d = get_sink_wire_delay(dbk, dp ? dp->capacitance : 0.0);
+                Rf2 dat = arrival.contains(dbk) ? arrival[dbk] : Rf2{0.0, 0.0};
+                Rf2 dsl = slew.contains(dbk) ? slew[dbk] : Rf2{cfg.input_slew_ns, cfg.input_slew_ns};
+                const std::string& lclk_nm = clock_names[static_cast<size_t>(ls.clk_idx)];
+                const double unc_s = sdc ? sdc->effective_setup_uncertainty(lclk_nm) : eff_unc;
+                const double clk_sl_i = sdc ? sdc->effective_clock_slew(cfg.clock_slew_ns, lclk_nm) : eff_clk_slew;
+
+                double max_su = 0.0;
+                for (int rf = 0; rf < 2; ++rf) {
+                    max_su = std::max(max_su, lc->setup_time_rf(dpin, rf, degrade_slew(dsl[rf], wd_d), clk_sl_i));
+                }
+                const double raw_win = std::max(0.0, ls.window_ns - max_su - unc_s);
+                ls.max_borrow_ns = sdc ? sdc->effective_max_time_borrow(c.name, raw_win) : raw_win;
+
+                const double at_d_max = std::max(dat[0], dat[1]) + wd_d;
+                const double new_b = std::clamp(at_d_max - ls.t_open_cap, 0.0, ls.max_borrow_ns);
+                if (std::abs(new_b - ls.borrowed_ns) > 1e-6) {
+                    ls.borrowed_ns = new_b;
+                    any_borrowed_changed = true;
+                    rep.max_time_borrowed_ns = std::max(rep.max_time_borrowed_ns, new_b);
+
+                    // Transparently launch Q at (t_launch_base + borrowed + D->Q delay).
+                    const int reg_tid = ls.clk_idx * 2;
+                    for (const auto* outp : lc->output_pins()) {
+                        auto qpit = c.ports.find(outp->name);
+                        if (qpit == c.ports.end() || qpit->second.empty() || !qpit->second.bit(0).is_wire()) continue;
+                        SigBit qb = qpit->second.bit(0);
+                        BitKey qbk = resolve(BitKey{*qb.wire, qb.offset});
+                        const double qcap = load_cap[qbk];
+                        const double qwc  = get_wire_cap(qbk);
+                        Rf2 qat{}, qsl{};
+                        for (int rf = 0; rf < 2; ++rf) {
+                            const double pin_sl = degrade_slew(dsl[rf], wd_d);
+                            const double tdq = lc->d_to_q_delay_rf(rf, qcap, pin_sl);
+                            const double sdq = lc->d_to_q_slew_rf(rf, qcap, pin_sl);
+                            const double rf_b = std::clamp((dat[rf] + wd_d) - ls.t_open_cap, 0.0, ls.max_borrow_ns);
+                            qat[rf] = ls.t_launch_base + rf_b + tdq;
+                            qsl[rf] = sdq;
+                        }
+                        arrival[qbk] = qat;
+                        slew[qbk]    = qsl;
+                        pred[qbk] = {
+                            PredInfo{false, ls.cid, qbk, 0, qat[0] - ls.t_launch_base, qcap, qsl[0], 0.0, qwc},
+                            PredInfo{false, ls.cid, qbk, 1, qat[1] - ls.t_launch_base, qcap, qsl[1], 0.0, qwc},
+                        };
+                        auto& ts = find_or_add_slot(tag_slots[qbk], reg_tid);
+                        ts.at   = qat;
+                        ts.ind  = {0.0, 0.0};
+                        ts.sp   = {c.name, c.name};
+                        ts.pred = pred[qbk];
+                    }
+                }
+            }
+            if (!any_borrowed_changed) break;
+            run_comb_topo_pass();
+        }
+    }
 
     // Collect timing endpoints (primary outputs, DFF D/E pins, SRAM inputs) & seed Rise/Fall Required Times.
     struct Endpoint {
@@ -1277,6 +1406,8 @@ StaReport analyze(const ir::Module& mod,
         CellId seq_cell       = kInvalidId;
         bool start_is_port    = false;
         bool is_hold          = false;
+        bool is_latch_ep      = false;
+        double time_borrowed  = 0.0;
         int launch_tag        = -1;  // -1 = untagged fallback, else clock_idx*2 + (is_port?1:0)
         int launch_clk_idx    = 0;
         int capture_clk_idx   = 0;
@@ -1357,7 +1488,7 @@ StaReport analyze(const ir::Module& mod,
                     has    = true;
                     out_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp, dom_ind[rf],
                               req, setup, 0.0, out_del, wd_ep, per, sl, arr, is_port, seq_cell,
-                              s_is_port, false, tag_id, lclk_idx, cap_clk_idx, {}, 1.0, 0.0};
+                              s_is_port, false, false, 0.0, tag_id, lclk_idx, cap_clk_idx, {}, 1.0, 0.0};
                 }
             }
             return has;
@@ -1431,7 +1562,7 @@ StaReport analyze(const ir::Module& mod,
                     has_hold = true;
                     best_hold = {bk, static_cast<uint8_t>(rf), ep_name, msp[rf], mind[rf],
                                  hreq, 0.0, htime, out_del_min, wd_ep, 0.0, hsl, arr, is_port, seq_cell,
-                                 s_is_port, true, tid, lclk_idx, cap_clk_idx, {}, 1.0, 0.0};
+                                 s_is_port, true, false, 0.0, tid, lclk_idx, cap_clk_idx, {}, 1.0, 0.0};
                 }
             }
             if (has_hold) hold_endpoints.push_back(std::move(best_hold));
@@ -1499,6 +1630,96 @@ StaReport analyze(const ir::Module& mod,
                                          const double ep_sl = degrade_slew(m_sl[rf], wd_ep);
                                          return lc->hold_time_rf(pin.name, rf, ep_sl, clk_sl_i);
                                      });
+                }
+            }
+            continue;
+        }
+        if (lc->is_latch && lc->latch.has_value()) {
+            const std::string& dpin = lc->latch->data_pin;
+            auto pit = mod.cells[i].ports.find(dpin);
+            if (pit != mod.cells[i].ports.end() && !pit->second.empty() && pit->second.bit(0).is_wire()) {
+                SigBit db = pit->second.bit(0);
+                BitKey bk = resolve(BitKey{*db.wire, db.offset});
+                if (!case_const.contains(bk)) {
+                    const auto& ls = latches[cell_to_latch_idx[static_cast<CellId>(i)]];
+                    std::string ep_name = mod.cells[i].name + "/" + dpin;
+                    const LibertyPin* dp = lc->find_pin(dpin);
+                    const double wd_ep = get_sink_wire_delay(bk, dp ? dp->capacitance : 0.0);
+                    Rf2 d_sl = slew.contains(bk) ? slew[bk] : Rf2{cfg.input_slew_ns, cfg.input_slew_ns};
+                    Rf2 m_sl = min_slew.contains(bk) ? min_slew[bk] : d_sl;
+                    const std::string& cap_clk = clock_names[static_cast<size_t>(cclk)];
+                    const double cap_unc_s = sdc ? sdc->effective_setup_uncertainty(cap_clk) : eff_unc;
+                    const double cap_unc_h = sdc ? sdc->effective_hold_uncertainty(cap_clk)  : 0.0;
+
+                    auto eval_latch_dom = [&](int tag_id, int lclk_idx, bool s_is_port,
+                                              const Rf2& dom_at, const Rf2& dom_ind,
+                                              const std::array<std::string, 2>& dom_sp,
+                                              Endpoint& out_ep) -> bool {
+                        const std::string& lclk = clock_names[static_cast<size_t>(lclk_idx)];
+                        if (sdc && sdc->are_clocks_exclusive(lclk, cap_clk)) return false;
+                        bool has = false;
+                        for (int rf = 0; rf < 2; ++rf) {
+                            if (tag_id >= 0 && dom_at[rf] < 0.0) continue;
+                            const std::string& sp = dom_sp[rf];
+                            if (sdc && sdc->is_false_path(sp, mod.cells[i].name)) continue;
+                            const double ep_sl = degrade_slew(d_sl[rf], wd_ep);
+                            const double setup = lc->setup_time_rf(dpin, rf, ep_sl, clk_sl_i);
+                            const double raw_win = std::max(0.0, ls.window_ns - setup - cap_unc_s);
+                            const double max_b = sdc ? sdc->effective_max_time_borrow(mod.cells[i].name, raw_win) : raw_win;
+                            const double arr = (dom_at[rf] > 0.0 ? dom_at[rf] : 0.0) + wd_ep;
+                            const double borrowed = std::clamp(arr - ls.t_open_cap, 0.0, max_b);
+                            const double req = ls.t_open_cap + borrowed;
+                            tighten_req(bk, rf, ls.t_open_cap + max_b - wd_ep);
+                            const double sl = req - arr;
+                            if (!has || sl < out_ep.slack_ns) {
+                                has = true;
+                                out_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp, dom_ind[rf],
+                                          req, setup, 0.0, 0.0, wd_ep, ls.t_open_cap, sl, arr,
+                                          false, static_cast<CellId>(i), s_is_port, false, true, borrowed,
+                                          tag_id, lclk_idx, cclk, {}, 1.0, 0.0};
+                            }
+                        }
+                        return has;
+                    };
+
+                    Endpoint worst_phys;
+                    bool has_phys = false;
+                    if (auto tit = tag_slots.find(bk); tit != tag_slots.end()) {
+                        for (const auto& slot : tit->second) {
+                            Endpoint dom_ep;
+                            if (eval_latch_dom(slot.tag_id, slot.tag_id / 2, (slot.tag_id % 2) != 0,
+                                               slot.at, slot.ind, slot.sp, dom_ep)) {
+                                if (!has_phys || dom_ep.slack_ns < worst_phys.slack_ns) {
+                                    has_phys = true;
+                                    worst_phys = dom_ep;
+                                }
+                                group_endpoints.push_back(std::move(dom_ep));
+                            }
+                        }
+                    }
+                    if (has_phys) endpoints.push_back(std::move(worst_phys));
+
+                    // Hold check at latch D pin.
+                    if (auto mit = min_arrival.find(bk); mit != min_arrival.end()) {
+                        Endpoint best_h;
+                        bool has_h = false;
+                        for (int rf = 0; rf < 2; ++rf) {
+                            if (!std::isfinite(mit->second[rf])) continue;
+                            const double htime = lc->hold_time_rf(dpin, rf, degrade_slew(m_sl[rf], wd_ep), clk_sl_i);
+                            const double hreq = htime + cap_unc_h;
+                            const double arr = mit->second[rf] + wd_ep;
+                            const double hsl = arr - hreq;
+                            const int tid = min_tag_id[bk][rf];
+                            if (!has_h || hsl < best_h.slack_ns) {
+                                has_h = true;
+                                best_h = {bk, static_cast<uint8_t>(rf), ep_name, min_sp[bk][rf], min_ind[bk][rf],
+                                          hreq, 0.0, htime, 0.0, wd_ep, 0.0, hsl, arr, false, static_cast<CellId>(i),
+                                          tid >= 0 ? ((tid % 2) != 0) : false, true, true, 0.0, tid,
+                                          tid >= 0 ? (tid / 2) : 0, cclk, {}, 1.0, 0.0};
+                            }
+                        }
+                        if (has_h) hold_endpoints.push_back(std::move(best_h));
+                    }
                 }
             }
             continue;
@@ -1846,8 +2067,10 @@ StaReport analyze(const ir::Module& mod,
         tp.data_required_ns     = ep.required_ns;
         tp.slack_ns             = ep.slack_ns;
         tp.gba_slack_ns         = ep.slack_ns;
+        tp.time_borrowed_ns     = ep.time_borrowed;
         tp.is_hold              = ep.is_hold;
         tp.is_pba               = false;
+        tp.is_latch_endpoint    = ep.is_latch_ep;
         tp.startpoint_is_port   = ep.start_is_port;
         tp.endpoint_is_port     = ep.is_port;
         tp.steps                = std::move(rev_path);

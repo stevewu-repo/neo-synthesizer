@@ -560,6 +560,32 @@ const LibertyCell* find_seq_cell(const LibertyLibrary& lib,
     return search(true);
 }
 
+const LibertyCell* find_latch_cell(const LibertyLibrary& lib,
+                                   bool want_en_pos,
+                                   bool& invert_en_out) {
+    invert_en_out = false;
+    auto search = [&](bool allow_en_inv) -> const LibertyCell* {
+        const LibertyCell* best = nullptr;
+        for (const auto& cell : lib.cells) {
+            if (cell.dont_use || !cell.is_latch || !cell.latch.has_value() || cell.is_macro) continue;
+            const auto& lat = *cell.latch;
+            if (lat.enable_pin.empty() || lat.data_pin.empty()) continue;
+            if (lat.has_clear || lat.has_preset) continue;
+            if (!allow_en_inv && lat.enable_active_high != want_en_pos) continue;
+            if (allow_en_inv && lat.enable_active_high == want_en_pos) continue;
+            const auto* qpin = cell.primary_output();
+            if (!qpin || (!lat.iq_name.empty() && qpin->function_str != lat.iq_name)) continue;
+            if (!best || cell.area < best->area) {
+                best = &cell;
+                invert_en_out = allow_en_inv;
+            }
+        }
+        return best;
+    };
+    if (const LibertyCell* exact = search(false)) return exact;
+    return search(true);
+}
+
 bool is_bb_output_port(const LibertyLibrary& lib, const Cell& c, const std::string& pname) {
     if (const LibertyCell* lc = lib.find_cell(c.type_name)) {
         if (const LibertyPin* pin = lc->find_pin(pname)) {
@@ -672,6 +698,7 @@ bool map_module(Module& mod,
     }
 
     std::vector<Cell> seq_cells;
+    std::vector<Cell> latch_cells;
     std::vector<Cell> preserved_adders;
     std::vector<Cell> blackbox_cells;
     std::unordered_map<BitKey, Driver, BitKeyHash> drivers;
@@ -687,6 +714,12 @@ bool map_module(Module& mod,
                     }
                 }
             }
+            continue;
+        }
+        if (c.kind == CellKind::Dlatch) {
+            latch_cells.push_back(c);
+            SigBit qb = c.port("Q").bit(0);
+            if (qb.is_wire()) preserved_out_bits.insert(BitKey{*qb.wire, qb.offset});
             continue;
         }
         if (!is_generic_gate(c.kind)) {
@@ -1091,6 +1124,10 @@ bool map_module(Module& mod,
             }
         }
     }
+    for (const auto& c : latch_cells) {
+        SigBit qb = c.port("Q").bit(0);
+        if (qb.is_wire()) register_pi(qb);
+    }
 
     // Register formal-cut boundary bits (e.g. multiplier outputs) as AIG PIs so ABC
     // optimizes upstream multiplier cones and downstream adder trees cleanly without
@@ -1162,7 +1199,7 @@ bool map_module(Module& mod,
     };
 
     struct PoTarget {
-        enum class Kind { PrimaryOut, DffD, DffEn, DffClk, DffRst, AdderIn, BlackboxIn, FormalCut } kind;
+        enum class Kind { PrimaryOut, DffD, DffEn, DffClk, DffRst, LatchD, LatchEn, AdderIn, BlackboxIn, FormalCut } kind;
         SigBit out_bit;
         size_t seq_idx = 0;
         uint32_t in_idx = 0;
@@ -1429,6 +1466,13 @@ bool map_module(Module& mod,
                 po_targets.push_back({PoTarget::Kind::BlackboxIn, {}, i, b, pname, is_clk});
             }
         }
+    }
+    for (size_t i = 0; i < latch_cells.size(); ++i) {
+        const auto& c = latch_cells[i];
+        aig.add_po(eval_bit(c.port("D").bit(0), eval_bit));
+        po_targets.push_back({PoTarget::Kind::LatchD, {}, i, 0, {}});
+        aig.add_po(eval_bit(c.port("EN").bit(0), eval_bit));
+        po_targets.push_back({PoTarget::Kind::LatchEn, {}, i, 0, {}, true});
     }
 
     stats.aig_ands_before += aig.num_ands();
@@ -2913,6 +2957,8 @@ bool map_module(Module& mod,
     std::vector<std::optional<SigBit>> dff_en(seq_cells.size());
     std::vector<SigBit> dff_clk(seq_cells.size());
     std::vector<std::optional<SigBit>> dff_rst(seq_cells.size());
+    std::vector<SigBit> latch_d(latch_cells.size());
+    std::vector<SigBit> latch_en(latch_cells.size());
     std::vector<std::array<SigBit, 3>> adder_ins(preserved_adders.size());
     std::vector<std::map<std::string, std::vector<SigBit>>> bb_in_bits(blackbox_cells.size());
     for (size_t i = 0; i < blackbox_cells.size(); ++i) {
@@ -2936,6 +2982,8 @@ bool map_module(Module& mod,
             case PoTarget::Kind::DffEn:   dff_en[t.seq_idx]              = drv; break;
             case PoTarget::Kind::DffClk:  dff_clk[t.seq_idx]             = drv; break;
             case PoTarget::Kind::DffRst:  dff_rst[t.seq_idx]             = drv; break;
+            case PoTarget::Kind::LatchD:  latch_d[t.seq_idx]             = drv; break;
+            case PoTarget::Kind::LatchEn: latch_en[t.seq_idx]            = drv; break;
             case PoTarget::Kind::AdderIn: adder_ins[t.seq_idx][t.in_idx] = drv; break;
             case PoTarget::Kind::BlackboxIn:
                 bb_in_bits[t.seq_idx][t.rst_port][t.in_idx] = drv;
@@ -2958,6 +3006,38 @@ bool map_module(Module& mod,
         if (const LibertyCell* lc = lib.find_cell(bc.type_name)) {
             stats.total_area += lc->area;
         }
+    }
+
+    // 3a2. Map transparent D-latches ($dlatch) to target Liberty latch cells (DLH / DLL).
+    auto emit_latch_inv = [&](const SigBit& in_bit) -> SigBit {
+        WireId w = mod.add_temp_wire("latch_en_n", 1);
+        const auto ins = table.inv_cell->comb_input_names();
+        const auto* outp = table.inv_cell->primary_output();
+        mod.add_anon_cell("cell", CellKind::TargetCell,
+                          {{ins[0], SigSpec(in_bit)}, {outp->name, mod.wire_sig(w)}},
+                          {}, table.inv_cell->name);
+        stats.mapped_comb_cells++;
+        stats.total_area += table.inv_cell->area;
+        return SigBit::from_wire(w, 0);
+    };
+    for (size_t i = 0; i < latch_cells.size(); ++i) {
+        const auto& lc_ir = latch_cells[i];
+        const bool want_en_pos = lc_ir.param_bool("EN_POLARITY", true);
+        bool invert_en = false;
+        const LibertyCell* lcell = find_latch_cell(lib, want_en_pos, invert_en);
+        if (!lcell || !lcell->latch.has_value() || !lcell->primary_output()) {
+            res.ok = false;
+            res.errors.push_back("techmap: no matching latch Liberty cell (DLH/DLL) for " + lc_ir.name);
+            return false;
+        }
+        const auto& lat = *lcell->latch;
+        std::map<std::string, SigSpec> ports;
+        ports[lat.enable_pin] = SigSpec(invert_en ? emit_latch_inv(latch_en[i]) : latch_en[i]);
+        ports[lat.data_pin]   = SigSpec(latch_d[i]);
+        ports[lcell->primary_output()->name] = lc_ir.port("Q");
+        mod.add_cell(lc_ir.name, CellKind::TargetCell, std::move(ports), {}, lcell->name, lc_ir.loc);
+        stats.mapped_seq_cells++;
+        stats.total_area += lcell->area;
     }
 
     // 3b. Map structurally preserved $_FA_ / $_HA_ cells directly to foundry FA1 / HA1 cells.

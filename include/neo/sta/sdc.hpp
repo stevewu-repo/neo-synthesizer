@@ -108,6 +108,8 @@ struct TimingConstraints {
     std::vector<DisableTiming> disable_timings;
     std::unordered_map<std::string, SwitchingActivity> switching_activity;
     double default_toggle_rate = 0.2; // Synopsys DC default 0.2 toggles/cycle
+    std::optional<double> max_time_borrow_ns;
+    std::unordered_map<std::string, double> cell_max_time_borrow_ns;
 
     std::optional<uint32_t> max_fanout;
     std::optional<double> max_transition_ns;
@@ -154,6 +156,8 @@ struct TimingConstraints {
                                              const std::string& to_name) const;
     std::optional<double> min_delay_override(const std::string& from_name,
                                              const std::string& to_name) const;
+    double effective_max_time_borrow(const std::string& cell_name,
+                                     double window_limit_ns) const;
     ResolvedPathGroup resolve_path_group(const std::string& from_name,
                                          const std::string& to_name,
                                          bool start_is_port,

@@ -155,6 +155,7 @@ void TclShell::register_commands() {
         "set_fix_multiple_port_nets",
         "set_false_path", "set_multicycle_path", "set_max_delay", "set_min_delay",
         "set_case_analysis", "set_disable_timing", "set_switching_activity",
+        "set_max_time_borrow",
         "group_path",
         "read_sdc",
         // Synthesis & formal
@@ -1588,6 +1589,32 @@ int TclShell::dispatch_command(const std::string& cmd,
                 constraints_.switching_activity[t] = {sp, std::max(0.0, tr)};
             }
         }
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "set_max_time_borrow") {
+        double val = 0.0;
+        bool has_val = false;
+        std::vector<std::string> targets;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (!has_val && parse_double(args[i], val)) {
+                has_val = true;
+            } else if (!args[i].empty() && args[i][0] != '-') {
+                for (const auto& s : expand_arg_items(args[i])) targets.push_back(s);
+            }
+        }
+        if (!has_val || val < 0.0) return fail("usage: set_max_time_borrow <ns> [cells|design]");
+        bool global_target = targets.empty();
+        for (const auto& t : targets) {
+            if (has_design_ && design_.top() && t == design_.top()->name) {
+                global_target = true;
+            } else {
+                constraints_.cell_max_time_borrow_ns[t] = val;
+            }
+        }
+        if (global_target) constraints_.max_time_borrow_ns = val;
+        last_sta_.reset();
         tcl_res = "1";
         return flush_redir() ? TCL_OK : TCL_ERROR;
     }

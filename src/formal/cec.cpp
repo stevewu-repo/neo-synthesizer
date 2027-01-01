@@ -257,9 +257,50 @@ bool encode_module(const Module& mod,
                 out.bit_to_lit[BitKey{*q_bit.wire, q_bit.offset}] = it->second;
             }
             out.dffs[key] = std::move(info);
+        } else if (c.kind == CellKind::Dlatch) {
+            SigBit q_bit = c.port("Q").bit(0);
+            if (!q_bit.is_wire()) {
+                res.errors.push_back(label + " latch " + c.name + ": Q is not a wire");
+                return false;
+            }
+            DffInfo info;
+            info.q_name       = mod.wires[*q_bit.wire].name;
+            info.q_bit        = q_bit.offset;
+            info.q            = q_bit;
+            info.kind         = CellKind::Dlatch;
+            info.clk          = c.port("EN").bit(0);
+            info.d            = c.port("D").bit(0);
+            info.clk_polarity = c.param_bool("EN_POLARITY", true);
+            std::string key = format_bit_name(mod, q_bit);
+            auto it = shared_inputs.find("DFF:" + key);
+            if (it != shared_inputs.end()) {
+                out.bit_to_lit[BitKey{*q_bit.wire, q_bit.offset}] = it->second;
+            }
+            out.dffs[key] = std::move(info);
         } else if (c.kind == CellKind::TargetCell && lib != nullptr) {
             const tech::LibertyCell* lc = lib->find_cell(c.type_name);
-            if (lc && lc->is_sequential && lc->ff.has_value() && lc->primary_output()) {
+            if (lc && lc->is_latch && lc->latch.has_value() && lc->primary_output()) {
+                const auto& lat = *lc->latch;
+                SigBit q_bit = c.port(lc->primary_output()->name).bit(0);
+                if (!q_bit.is_wire()) {
+                    res.errors.push_back(label + " cell " + c.name + ": Liberty latch Q is not a wire");
+                    return false;
+                }
+                DffInfo info;
+                info.q_name       = mod.wires[*q_bit.wire].name;
+                info.q_bit        = q_bit.offset;
+                info.q            = q_bit;
+                info.kind         = CellKind::Dlatch;
+                info.clk          = c.port(lat.enable_pin).bit(0);
+                info.d            = c.port(lat.data_pin).bit(0);
+                info.clk_polarity = lat.enable_active_high;
+                std::string key = format_bit_name(mod, q_bit);
+                auto it = shared_inputs.find("DFF:" + key);
+                if (it != shared_inputs.end()) {
+                    out.bit_to_lit[BitKey{*q_bit.wire, q_bit.offset}] = it->second;
+                }
+                out.dffs[key] = std::move(info);
+            } else if (lc && lc->is_sequential && lc->ff.has_value() && lc->primary_output()) {
                 const auto& ff = *lc->ff;
                 auto find_inv_q_pin = [&]() -> const tech::LibertyPin* {
                     for (const auto* op : lc->output_pins()) {
@@ -341,6 +382,7 @@ bool encode_module(const Module& mod,
             case CellKind::GDff:
             case CellKind::GSdff:
             case CellKind::GAdff:
+            case CellKind::Dlatch:
                 break; // cutpoints handled above
 
             case CellKind::GNot:
@@ -510,7 +552,7 @@ EquivResult check_equiv(const ir::Module& gold,
     }
     for (const auto& c : gold.cells) {
         if (c.kind == ir::CellKind::GDff || c.kind == ir::CellKind::GSdff ||
-            c.kind == ir::CellKind::GAdff) {
+            c.kind == ir::CellKind::GAdff || c.kind == ir::CellKind::Dlatch) {
             ir::SigBit qb = c.port("Q").bit(0);
             if (qb.is_wire()) {
                 std::string key = "DFF:" + format_bit_name(gold, qb);
@@ -572,7 +614,9 @@ EquivResult check_equiv(const ir::Module& gold,
             return res;
         }
         const DffInfo& tdff = it->second;
-        if (gdff.kind != tdff.kind || gdff.clk_polarity != tdff.clk_polarity ||
+        const bool is_latch = (gdff.kind == ir::CellKind::Dlatch);
+        if (gdff.kind != tdff.kind ||
+            (!is_latch && gdff.clk_polarity != tdff.clk_polarity) ||
             gdff.rst_value != tdff.rst_value) {
             res.errors.push_back("DFF '" + key + "' type/polarity/reset-value mismatch");
             return res;
@@ -596,12 +640,18 @@ EquivResult check_equiv(const ir::Module& gold,
         checkpoints.push_back({gdff.q_name, gdff.q_bit, true, gl, tl, diff});
         ++res.checked_dff_bits;
 
-        // Also check clock signal equivalence.
+        // Also check clock / latch-enable signal equivalence (normalizing polarity for latches
+        // so active-low !gn vs inverter+DLH proves equivalent).
         Lit gclk = gold_enc.lit_of(gdff.clk, enc);
         Lit tclk = gate_enc.lit_of(tdff.clk, enc);
+        if (is_latch) {
+            if (!gdff.clk_polarity) gclk = -gclk;
+            if (!tdff.clk_polarity) tclk = -tclk;
+        }
         if (gclk != tclk) {
             Lit cdiff = enc.make_xor(gclk, tclk);
-            checkpoints.push_back({gdff.q_name + ".CLK", gdff.q_bit, true, gclk, tclk, cdiff});
+            checkpoints.push_back({gdff.q_name + (is_latch ? ".EN" : ".CLK"),
+                                   gdff.q_bit, true, gclk, tclk, cdiff});
         }
         // Compare effective active-high async/sync reset signals (handles active-high -> active-low inversion!).
         if (gdff.rst && tdff.rst) {

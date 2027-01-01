@@ -203,6 +203,20 @@ struct LibertyFfInfo {
     bool simple_next_state = true; // false for scan flops like (SE*SI)+(!SE*D)
 };
 
+struct LibertyLatchInfo {
+    std::string iq_name;
+    std::string iqn_name;
+    std::string enable_pin;
+    std::string data_pin;
+    std::string clear_pin;
+    std::string preset_pin;
+    bool enable_active_high = true;
+    bool has_clear          = false;
+    bool clear_active_high  = true;
+    bool has_preset         = false;
+    bool preset_active_high = true;
+};
+
 struct LibertyCell {
     std::string name;
     double area = 1.0;
@@ -210,9 +224,11 @@ struct LibertyCell {
     bool dont_use = false;
     bool dont_touch = false;
     bool is_sequential = false;
+    bool is_latch = false;
     bool is_clock_gate = false;
     bool is_macro = false;
     std::optional<LibertyFfInfo> ff;
+    std::optional<LibertyLatchInfo> latch;
     std::optional<LibertyIcgInfo> icg;
     std::vector<LibertyPin> pins;
 
@@ -257,6 +273,9 @@ struct LibertyCell {
     double clk_to_q_slew(double load_cap_pf, double clk_slew_ns = 0.02) const;
     double clk_to_q_delay_rf(int out_rf, double load_cap_pf, double clk_slew_ns = 0.02) const;
     double clk_to_q_slew_rf(int out_rf, double load_cap_pf, double clk_slew_ns = 0.02) const;
+    /// Transparent latch D -> Q delay and output slew (rf: 0 = Rise, 1 = Fall).
+    double d_to_q_delay_rf(int out_rf, double load_cap_pf, double data_slew_ns = 0.03) const;
+    double d_to_q_slew_rf(int out_rf, double load_cap_pf, double data_slew_ns = 0.03) const;
     double setup_time(double data_slew_ns = 0.03, double clk_slew_ns = 0.02) const;
     double setup_time_rf(const std::string& pin_name,
                          int data_rf,

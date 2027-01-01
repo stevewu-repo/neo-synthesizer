@@ -74,8 +74,10 @@ struct TimingPath {
     double data_required_ns     = 0.0;
     double slack_ns             = 0.0;
     double gba_slack_ns         = 0.0;
+    double time_borrowed_ns     = 0.0;
     bool is_hold                = false;
     bool is_pba                 = false;
+    bool is_latch_endpoint      = false;
     bool startpoint_is_port     = false;
     bool endpoint_is_port       = false;
     std::vector<PathStep> steps;
@@ -96,9 +98,11 @@ struct PathGroupReport {
     double hold_wns_ns                = 0.0;
     double hold_tns_ns                = 0.0;
     uint32_t hold_violating_endpoints = 0;
-    // Case analysis / disabled arcs diagnostics
+    // Case analysis / disabled arcs / latch time borrowing diagnostics
     uint32_t case_constant_nets       = 0;
     uint32_t disabled_arc_count       = 0;
+    uint32_t latch_cells              = 0;
+    double max_time_borrowed_ns       = 0.0;
     // Active clock domain count
     uint32_t num_clocks               = 1;
     uint32_t critical_levels     = 0;
@@ -123,9 +127,11 @@ struct StaReport {
     double hold_wns_ns                = 0.0;
     double hold_tns_ns                = 0.0;
     uint32_t hold_violating_endpoints = 0;
-    // Case analysis / disabled arcs diagnostics
+    // Case analysis / disabled arcs / latch time borrowing diagnostics
     uint32_t case_constant_nets       = 0;
     uint32_t disabled_arc_count       = 0;
+    uint32_t latch_cells              = 0;
+    double max_time_borrowed_ns       = 0.0;
     // Active clock domain count
     uint32_t num_clocks               = 1;
     std::string active_wire_load;

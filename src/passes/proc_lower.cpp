@@ -805,8 +805,93 @@ void lower_process(Module& mod, const Process& proc, PassResult& res) {
         return SigSpec::from_bits(bits);
     };
 
+    // Build bit -> Mux / Not cell lookup for transparent latch inference on self-hold muxes
+    // (e.g. `always_latch if (en) q = d;` or `always_latch if (!gn) q = d;`).
+    std::map<std::pair<WireId, uint32_t>, size_t> bit_to_cell_idx;
+    for (size_t ci = 0; ci < mod.cells.size(); ++ci) {
+        const Cell& c = mod.cells[ci];
+        if ((c.kind != CellKind::Mux && c.kind != CellKind::Not && c.kind != CellKind::LogicNot) ||
+            !c.has_port("Y")) {
+            continue;
+        }
+        auto ybits = c.port("Y").to_bits();
+        for (size_t k = 0; k < ybits.size(); ++k) {
+            if (ybits[k].is_wire()) bit_to_cell_idx[{*ybits[k].wire, ybits[k].offset}] = ci;
+        }
+    }
+
+    auto make_inv_bit = [&](const SigBit& in) -> SigBit {
+        WireId w = mod.add_temp_wire("latch_inv", 1);
+        mod.add_anon_cell("latch_inv", CellKind::Not,
+                          {{"A", SigSpec(in)}, {"Y", mod.wire_sig(w)}},
+                          {{"WIDTH", ConstBits::from_uint(1, 32)}});
+        return SigBit::from_wire(w, 0);
+    };
+    auto make_or_bit = [&](const SigBit& a, const SigBit& b) -> SigBit {
+        WireId w = mod.add_temp_wire("latch_en_or", 1);
+        mod.add_anon_cell("latch_en_or", CellKind::Or,
+                          {{"A", SigSpec(a)}, {"B", SigSpec(b)}, {"Y", mod.wire_sig(w)}},
+                          {{"WIDTH", ConstBits::from_uint(1, 32)}});
+        return SigBit::from_wire(w, 0);
+    };
+    auto make_mux1_bit = [&](const SigBit& s, const SigBit& a, const SigBit& b) -> SigBit {
+        WireId w = mod.add_temp_wire("latch_d_mux", 1);
+        mod.add_anon_cell("latch_d_mux", CellKind::Mux,
+                          {{"S", SigSpec(s)}, {"A", SigSpec(a)}, {"B", SigSpec(b)}, {"Y", mod.wire_sig(w)}},
+                          {{"WIDTH", ConstBits::from_uint(1, 32)}});
+        return SigBit::from_wire(w, 0);
+    };
+
+    auto extract_latch_bit = [&](const SigBit& cur, const SigBit& q_bit,
+                                 SigBit& en_out, SigBit& d_out, bool& en_pos_out,
+                                 int depth, auto& self) -> bool {
+        if (depth > 8 || !cur.is_wire()) return false;
+        auto it = bit_to_cell_idx.find({*cur.wire, cur.offset});
+        if (it == bit_to_cell_idx.end()) return false;
+        const Cell& mc = mod.cells[it->second];
+        if (mc.kind != CellKind::Mux) return false;
+        auto ybits = mc.port("Y").to_bits();
+        auto abits = mc.port("A").to_bits();
+        auto bbits = mc.port("B").to_bits();
+        size_t pos = ybits.size();
+        for (size_t k = 0; k < ybits.size(); ++k) {
+            if (ybits[k] == cur) { pos = k; break; }
+        }
+        if (pos >= abits.size() || pos >= bbits.size()) return false;
+        SigBit s = mc.port("S").bit(0);
+        SigBit a = abits[pos];
+        SigBit b = bbits[pos];
+
+        if (a == q_bit && !(b == q_bit)) {
+            en_out = s; d_out = b; en_pos_out = true;
+            return true;
+        }
+        if (b == q_bit && !(a == q_bit)) {
+            en_out = s; d_out = a; en_pos_out = false;
+            return true;
+        }
+        SigBit en_in, d_in;
+        bool pos_in = true;
+        if (!(b == q_bit) && self(a, q_bit, en_in, d_in, pos_in, depth + 1, self)) {
+            SigBit en_hi = pos_in ? en_in : make_inv_bit(en_in);
+            en_out = make_or_bit(s, en_hi);
+            d_out  = make_mux1_bit(s, d_in, b);
+            en_pos_out = true;
+            return true;
+        }
+        if (!(a == q_bit) && self(b, q_bit, en_in, d_in, pos_in, depth + 1, self)) {
+            SigBit en_hi = pos_in ? en_in : make_inv_bit(en_in);
+            SigBit not_s = make_inv_bit(s);
+            en_out = make_or_bit(not_s, en_hi);
+            d_out  = make_mux1_bit(s, a, d_in);
+            en_pos_out = true;
+            return true;
+        }
+        return false;
+    };
+
     // Helper: connect only assigned slices of (lhs, rhs) to prevent self-loop / multi-driver on
-    // untouched elements of partially-assigned arrays.
+    // untouched elements of partially-assigned arrays, and lower self-hold muxes into Dlatch cells.
     auto connect_assigned_slices = [&](const SigSpec& lhs, const SigSpec& rhs) {
         auto lb = lhs.to_bits();
         auto rb = rhs.to_bits();
@@ -817,8 +902,43 @@ void lower_process(Module& mod, const Process& proc, PassResult& res) {
                 ++i;
                 continue;
             }
+            // Check for transparent latch self-hold pattern on this bit.
+            SigBit en_b, d_b;
+            bool en_pos = true;
+            if (lb[i].is_wire() &&
+                extract_latch_bit(rb[i], lb[i], en_b, d_b, en_pos, 0, extract_latch_bit)) {
+                // Unwrap `if (!gn) q = d;` so active-low enables map natively to DLL cells.
+                if (en_pos && en_b.is_wire()) {
+                    auto nit = bit_to_cell_idx.find({*en_b.wire, en_b.offset});
+                    if (nit != bit_to_cell_idx.end()) {
+                        const Cell& nc = mod.cells[nit->second];
+                        if ((nc.kind == CellKind::Not || nc.kind == CellKind::LogicNot) &&
+                            nc.has_port("A") && nc.port("A").width() == 1) {
+                            en_b   = nc.port("A").bit(0);
+                            en_pos = false;
+                        }
+                    }
+                }
+                const Wire& qw = mod.wires[*lb[i].wire];
+                std::string lname = qw.name + "_latch";
+                if (qw.width > 1) lname += "_" + std::to_string(lb[i].offset);
+                mod.add_cell(lname, CellKind::Dlatch,
+                             {{"EN", SigSpec(en_b)}, {"D", SigSpec(d_b)}, {"Q", SigSpec(lb[i])}},
+                             {{"WIDTH", ConstBits::from_uint(1, 32)},
+                              {"EN_POLARITY", ConstBits::from_uint(en_pos ? 1 : 0, 1)}});
+                res.changed = true;
+                ++i;
+                continue;
+            }
             size_t j = i;
-            while (j < n && (bit_was_assigned(lb[j]) || lb[j] != rb[j])) ++j;
+            while (j < n && (bit_was_assigned(lb[j]) || lb[j] != rb[j])) {
+                if (j > i && lb[j].is_wire()) {
+                    SigBit te, td;
+                    bool tp = true;
+                    if (extract_latch_bit(rb[j], lb[j], te, td, tp, 0, extract_latch_bit)) break;
+                }
+                ++j;
+            }
             mod.connect(SigSpec::from_bits(std::vector<SigBit>(lb.begin() + i, lb.begin() + j)),
                         SigSpec::from_bits(std::vector<SigBit>(rb.begin() + i, rb.begin() + j)));
             i = j;

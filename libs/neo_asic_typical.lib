@@ -544,4 +544,49 @@ library (neo_asic_typical) {
       timing () { related_pin : "CK"; timing_type : rising_edge; intrinsic_rise : 0.092; intrinsic_fall : 0.088; rise_resistance : 3.00; fall_resistance : 2.80; }
     }
   }
+
+  /* === Transparent D-Latches (Active-High DLH, Active-Low DLL) === */
+  cell (DLH_X1) {
+    area : 2.660;
+    cell_leakage_power : 40.0;
+    latch (IQ, IQN) {
+      enable  : "G";
+      data_in : "D";
+    }
+    pin (G) { direction : input; clock : true; capacitance : 0.0020; }
+    pin (D) {
+      direction : input;
+      capacitance : 0.0018;
+      timing () { related_pin : "G"; timing_type : setup_falling; intrinsic_rise : 0.040; intrinsic_fall : 0.040; }
+      timing () { related_pin : "G"; timing_type : hold_falling;  intrinsic_rise : 0.015; intrinsic_fall : 0.015; }
+    }
+    pin (Q) {
+      direction : output;
+      function : "IQ";
+      timing () { related_pin : "D"; timing_sense : positive_unate; intrinsic_rise : 0.055; intrinsic_fall : 0.052; rise_resistance : 2.80; fall_resistance : 2.60; }
+      timing () { related_pin : "G"; timing_type : rising_edge;     intrinsic_rise : 0.072; intrinsic_fall : 0.068; rise_resistance : 2.80; fall_resistance : 2.60; }
+    }
+  }
+
+  cell (DLL_X1) {
+    area : 2.660;
+    cell_leakage_power : 40.0;
+    latch (IQ, IQN) {
+      enable  : "!GN";
+      data_in : "D";
+    }
+    pin (GN) { direction : input; clock : true; capacitance : 0.0020; }
+    pin (D) {
+      direction : input;
+      capacitance : 0.0018;
+      timing () { related_pin : "GN"; timing_type : setup_rising; intrinsic_rise : 0.040; intrinsic_fall : 0.040; }
+      timing () { related_pin : "GN"; timing_type : hold_rising;  intrinsic_rise : 0.015; intrinsic_fall : 0.015; }
+    }
+    pin (Q) {
+      direction : output;
+      function : "IQ";
+      timing () { related_pin : "D";  timing_sense : positive_unate; intrinsic_rise : 0.055; intrinsic_fall : 0.052; rise_resistance : 2.80; fall_resistance : 2.60; }
+      timing () { related_pin : "GN"; timing_type : falling_edge;    intrinsic_rise : 0.072; intrinsic_fall : 0.068; rise_resistance : 2.80; fall_resistance : 2.60; }
+    }
+  }
 }

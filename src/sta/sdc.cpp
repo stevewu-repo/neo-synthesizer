@@ -355,6 +355,20 @@ std::optional<double> TimingConstraints::min_delay_override(const std::string& f
     return val;
 }
 
+double TimingConstraints::effective_max_time_borrow(const std::string& cell_name,
+                                                    double window_limit_ns) const {
+    double lim = std::max(0.0, window_limit_ns);
+    if (max_time_borrow_ns.has_value()) {
+        lim = std::min(lim, std::max(0.0, *max_time_borrow_ns));
+    }
+    for (const auto& [pat, val] : cell_max_time_borrow_ns) {
+        if (pat == cell_name || sdc_glob_match(pat, cell_name)) {
+            lim = std::min(lim, std::max(0.0, val));
+        }
+    }
+    return lim;
+}
+
 ResolvedPathGroup TimingConstraints::resolve_path_group(const std::string& from_name,
                                                         const std::string& to_name,
                                                         bool start_is_port,
@@ -662,6 +676,12 @@ std::string TimingConstraints::to_sdc(
     }
     if (max_area) {
         oss << "set_max_area " << format_sdc_double(*max_area) << "\n";
+    }
+    if (max_time_borrow_ns) {
+        oss << "set_max_time_borrow " << format_sdc_double(*max_time_borrow_ns) << " [current_design]\n";
+    }
+    for (const auto& [pat, val] : cell_max_time_borrow_ns) {
+        oss << "set_max_time_borrow " << format_sdc_double(val) << " {" << pat << "}\n";
     }
     if (!wire_load_model.empty()) {
         oss << "set_wire_load_model -name {" << wire_load_model << "}\n";
