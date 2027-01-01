@@ -744,7 +744,6 @@
     hierCache: new Map(),
     busLabels: [],
     pinArrows: [],
-    srcDots: [],
     stubHits: [],
     hoverStub: null,
     overviewMeta: null,
@@ -856,112 +855,45 @@
     gl.bufferData(gl.ARRAY_BUFFER, shapeData, gl.DYNAMIC_DRAW);
     state.instCount = nodes.length;
 
-    // Distribute incoming and outgoing wires across pin stubs, routing same-column / feedback
-    // wires cleanly around outside side-channels (never through the middle of blocks), and
-    // collecting crisp directional input arrowheads (`pinArrows`) + output fanout dots (`srcDots`).
-    const inCount  = new Array(nodes.length).fill(0);
-    const inIdx    = new Array(nodes.length).fill(0);
-    const outCount = new Array(nodes.length).fill(0);
-    const outIdx   = new Array(nodes.length).fill(0);
-    for (const e of edges) {
-      if (nodes[e.dst]) inCount[e.dst]++;
-      if (nodes[e.src]) outCount[e.src]++;
-    }
+    // Distribute multiple incoming wires vertically across a gate/module's left pin stubs
+    const inCount = new Array(nodes.length).fill(0);
+    const inIdx   = new Array(nodes.length).fill(0);
+    for (const e of edges) { if (nodes[e.dst]) inCount[e.dst]++; }
 
     const lineFloats = [];
     state.busLabels = [];
     state.pinArrows = [];
-    state.srcDots   = [];
     const pushSeg = (x1, y1, x2, y2, r, g, b) => {
       lineFloats.push(x1, y1, r, g, b, x2, y2, r, g, b);
     };
-    const pushPoly = (pts, r, g, b, thickness = 0) => {
-      for (let p = 0; p + 1 < pts.length; p++) {
-        pushSeg(pts[p][0], pts[p][1], pts[p + 1][0], pts[p + 1][1], r, g, b);
-      }
-      if (thickness > 0) {
-        for (const off of [-thickness, thickness]) {
-          for (let p = 0; p + 1 < pts.length; p++) {
-            const dx = pts[p + 1][0] - pts[p][0];
-            const dy = pts[p + 1][1] - pts[p][1];
-            const ox = Math.abs(dy) > Math.abs(dx) ? off : 0;
-            const oy = Math.abs(dx) >= Math.abs(dy) ? off : 0;
-            pushSeg(pts[p][0] + ox, pts[p][1] + oy, pts[p + 1][0] + ox, pts[p + 1][1] + oy,
-                    r * 0.85, g * 0.85, b);
-          }
-        }
-      }
+    const pushOrth = (x1, y1, midX, y2, x2, r, g, b) => {
+      pushSeg(x1, y1, midX, y1, r, g, b);
+      pushSeg(midX, y1, midX, y2, r, g, b);
+      pushSeg(midX, y2, x2, y2, r, g, b);
     };
-
-    // Precompute vertical bounds for clean outside feedback channels.
-    let globalMinY = Infinity, globalMaxY = -Infinity;
-    for (const n of nodes) {
-      globalMinY = Math.min(globalMinY, n.y);
-      globalMaxY = Math.max(globalMaxY, n.y + n.h);
-    }
-    let loopLane = 0;
-
     const ordered = [...edges].sort((a, b) => (a.on_path ? 1 : 0) - (b.on_path ? 1 : 0));
     for (const e of ordered) {
       const u = nodes[e.src], v = nodes[e.dst];
       if (!u || !v) continue;
-      const ki = inIdx[e.dst]++;
-      const totI = Math.max(1, inCount[e.dst]);
-      const ko = outIdx[e.src]++;
-      const totO = Math.max(1, outCount[e.src]);
-      const inFrac  = totI === 1 ? 0.5 : (0.24 + 0.54 * (ki / (totI - 1)));
-      const outFrac = (u._shapeId >= 11 && totO > 1) ? (0.28 + 0.48 * (ko / (totO - 1))) : 0.5;
-      const x1 = u.x + u.w, y1 = u.y + u.h * outFrac;
-      const x2 = v.x,       y2 = v.y + v.h * inFrac;
+      const k = inIdx[e.dst]++;
+      const tot = Math.max(1, inCount[e.dst]);
+      const pinFrac = tot === 1 ? 0.5 : (0.24 + 0.56 * (k / (tot - 1)));
+      const x1 = u.x + u.w, y1 = u.y + u.h * 0.5;
+      const x2 = v.x,       y2 = v.y + v.h * pinFrac;
+      const midX = x1 + (x2 - x1) * (0.45 + 0.08 * ((k % 5) - 2));
       const isBus = (e.width || 1) > 1;
-      const isLoop = (x2 <= x1 + 22);
-
-      let r, g, b, cssCol;
-      if (e.on_path) {
-        r = 0.99; g = 0.46; b = 0.18; cssCol = '#fb923c';
-      } else if (isLoop) {
-        r = 0.85; g = 0.62; b = 0.24; cssCol = '#e2a33d'; // warm amber for inter-stage / feedback loops
-      } else if (isBus) {
-        r = 0.24; g = 0.72; b = 0.96; cssCol = '#38bdf8';
-      } else {
-        r = 0.34; g = 0.50; b = 0.70; cssCol = '#6488b8';
+      const r = e.on_path ? 0.99 : (isBus ? 0.24 : 0.30);
+      const g = e.on_path ? 0.46 : (isBus ? 0.72 : 0.44);
+      const b = e.on_path ? 0.18 : (isBus ? 0.96 : 0.62);
+      const cssCol = e.on_path ? '#fb923c' : (isBus ? '#38bdf8' : '#6488b8');
+      pushOrth(x1, y1, midX, y2, x2, r, g, b);
+      if (isBus) {
+        // Bold 3-line bundle for multi-bit EDA buses
+        pushOrth(x1, y1 - 1.4, midX - 1.4, y2 - 1.4, x2, r * 0.85, g * 0.85, b);
+        pushOrth(x1, y1 + 1.4, midX + 1.4, y2 + 1.4, x2, r * 0.85, g * 0.85, b);
+        state.busLabels.push({ x: (x1 + midX) * 0.5, y: y1, width: e.width, net: e.net || '' });
       }
-
-      if (!isLoop) {
-        const midX = x1 + (x2 - x1) * (0.46 + 0.07 * ((ki % 5) - 2));
-        pushPoly([[x1, y1], [midX, y1], [midX, y2], [x2, y2]], r, g, b, isBus ? 1.3 : 0);
-        if (isBus) {
-          state.busLabels.push({ x: (x1 + midX) * 0.5, y: y1, width: e.width, net: e.net || '' });
-        }
-      } else {
-        // 5-segment outside-channel route for same-column or feedback connections (never cuts through blocks)
-        const lane = loopLane++;
-        const rightCh = Math.max(u.x + u.w, v.x + v.w) + 26 + (lane % 6) * 11;
-        const leftCh  = Math.min(u.x, v.x) - 26 - (lane % 6) * 11;
-        let gutterY;
-        const topBox = (u.y < v.y) ? u : v;
-        const botBox = (u.y < v.y) ? v : u;
-        if (botBox.y - (topBox.y + topBox.h) >= 22) {
-          // Clear horizontal gutter right between the two vertically stacked blocks
-          gutterY = (topBox.y + topBox.h + botBox.y) * 0.5 + (((lane % 3) - 1) * 5);
-        } else {
-          // Route cleanly below (or above) the block cluster
-          gutterY = (lane % 2 === 0)
-            ? (globalMaxY + 26 + Math.floor(lane / 2) * 12)
-            : (globalMinY - 26 - Math.floor(lane / 2) * 12);
-        }
-        pushPoly([[x1, y1], [rightCh, y1], [rightCh, gutterY], [leftCh, gutterY], [leftCh, y2], [x2, y2]],
-                 r, g, b, isBus ? 1.2 : 0);
-        if (isBus) {
-          state.busLabels.push({ x: (rightCh + leftCh) * 0.5, y: gutterY, width: e.width, net: e.net || '' });
-        }
-      }
-
-      // Record directional input arrowhead at destination pin and output dot at source pin
-      state.pinArrows.push({ x: x2, y: y2, color: cssCol, isBus, onPath: !!e.on_path });
-      if (totO > 1 && ko === 0) {
-        state.srcDots.push({ x: x1, y: y1, color: cssCol });
-      }
+      state.pinArrows.push({ x: x2, y: y2, dir: (x2 >= midX ? 1 : -1), color: cssCol });
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, lineVBO);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineFloats), gl.DYNAMIC_DRAW);
@@ -972,10 +904,10 @@
     const leg = document.getElementById('legend');
     if (state.mode === 'design') {
       leg.innerHTML =
-        '<span><i class="swatch" style="background:#38bdf8"></i>Submodule (dbl-click ↘)</span>' +
+        '<span><i class="swatch" style="background:#38bdf8"></i>Submodule Block (dbl-click to push in)</span>' +
         '<span><i class="swatch" style="background:#a855f7"></i>Module Array [×N]</span>' +
-        '<span><i class="swatch" style="background:#0fc7d9"></i>Forward Bus (▸ = Input)</span>' +
-        '<span><i class="swatch" style="background:#e2a33d"></i>Feedback / Inter-Array Loop</span>';
+        '<span><i class="swatch" style="background:#0fc7d9"></i>Module Port / Bus</span>' +
+        '<span><i class="swatch" style="background:#945ceb"></i>Sequential / Regs</span>';
       return;
     }
     if (state.colorMode === 'type') {
@@ -1028,7 +960,7 @@
     } else if (isSchematicLike()) {
       state.stubHits = [];
       const zoom = state.cam.scaleX;
-      // Draw crisp directional arrowheads (▸) at every input pin & fanout dots (●) at outputs
+      // Draw crisp directional arrowheads at every input pin
       if (zoom > 0.25 && state.pinArrows.length) {
         hud.save();
         const aLen = Math.max(4.5, Math.min(9.5, 7.5 * zoom));
@@ -1039,18 +971,9 @@
           hud.fillStyle = a.color;
           hud.beginPath();
           hud.moveTo(sp.x, sp.y);
-          hud.lineTo(sp.x - aLen, sp.y - aHalf);
-          hud.lineTo(sp.x - aLen, sp.y + aHalf);
+          hud.lineTo(sp.x - a.dir * aLen, sp.y - aHalf);
+          hud.lineTo(sp.x - a.dir * aLen, sp.y + aHalf);
           hud.closePath();
-          hud.fill();
-        }
-        const dotR = Math.max(2.0, Math.min(4.0, 3.0 * zoom));
-        for (const d of state.srcDots) {
-          const sp = worldToScreen(d.x, d.y);
-          if (sp.x < -10 || sp.y < -10 || sp.x > w + 10 || sp.y > h + 10) continue;
-          hud.fillStyle = d.color;
-          hud.beginPath();
-          hud.arc(sp.x, sp.y, dotR, 0, Math.PI * 2);
           hud.fill();
         }
         hud.restore();

@@ -1560,22 +1560,6 @@ HierDesign capture_hierarchy(const ir::Design& design, const tech::LibertyLibrar
             }
         }
 
-        // Pre-count local cells & instances so modules with submodules + large glue logic
-        // collapse local cells into a single summary node without dropping high-index port edges.
-        size_t inst_count_pre = 0, local_count_pre = mod.processes.size();
-        for (const auto& c : mod.cells) {
-            if (c.kind == ir::CellKind::Instance) inst_count_pre++;
-            else local_count_pre++;
-        }
-        const bool collapse_local = (inst_count_pre > 0 && local_count_pre > 10) ||
-                                    (local_count_pre > kMaxLocalCellsPerMod);
-        auto add_unique_ep = [](std::vector<EndpointRef>& vec, EndpointRef ep) {
-            if (std::find(vec.begin(), vec.end(), ep) == vec.end()) vec.push_back(ep);
-        };
-        if (collapse_local) {
-            hm.local_cells.push_back(HierLocalCell{"local_regs_logic", "GLUE LOGIC", 0, 1});
-        }
-
         // Index submodule instances and local RTL cells.
         for (const auto& c : mod.cells) {
             if (c.kind == ir::CellKind::Instance) {
@@ -1595,17 +1579,16 @@ HierDesign capture_hierarchy(const ir::Design& design, const tech::LibertyLibrar
                     std::unordered_set<ir::WireId> wids;
                     collect_sig_wires(sig, wids);
                     for (ir::WireId wid : wids) {
-                        if (is_out) add_unique_ep(wire_drivers[wid], {1, inst_idx});
-                        else add_unique_ep(wire_sinks[wid], {1, inst_idx});
+                        if (is_out) wire_drivers[wid].push_back({1, inst_idx});
+                        else wire_sinks[wid].push_back({1, inst_idx});
                     }
                 }
             } else {
                 hm.total_local_cells++;
                 uint8_t cat = classify_cell(c, lib);
                 if (cat == 1) hm.local_seq_cells++;
-                int lc_idx = 0;
-                if (!collapse_local) {
-                    lc_idx = static_cast<int>(hm.local_cells.size());
+                if (hm.local_cells.size() < kMaxLocalCellsPerMod) {
+                    const int lc_idx = static_cast<int>(hm.local_cells.size());
                     std::string tname = c.type_name.empty()
                                             ? std::string(ir::cell_kind_name(c.kind))
                                             : c.type_name;
@@ -1613,14 +1596,14 @@ HierDesign capture_hierarchy(const ir::Design& design, const tech::LibertyLibrar
                     if (c.has_port("Y")) wbits = std::max(1u, c.port("Y").width());
                     else if (c.has_port("Q")) wbits = std::max(1u, c.port("Q").width());
                     hm.local_cells.push_back(HierLocalCell{c.name, tname, cat, wbits});
-                }
-                for (const auto& [pname, sig] : c.ports) {
-                    bool is_out = is_cell_output_port(c, pname, lib);
-                    std::unordered_set<ir::WireId> wids;
-                    collect_sig_wires(sig, wids);
-                    for (ir::WireId wid : wids) {
-                        if (is_out) add_unique_ep(wire_drivers[wid], {2, lc_idx});
-                        else add_unique_ep(wire_sinks[wid], {2, lc_idx});
+                    for (const auto& [pname, sig] : c.ports) {
+                        bool is_out = is_cell_output_port(c, pname, lib);
+                        std::unordered_set<ir::WireId> wids;
+                        collect_sig_wires(sig, wids);
+                        for (ir::WireId wid : wids) {
+                            if (is_out) wire_drivers[wid].push_back({2, lc_idx});
+                            else wire_sinks[wid].push_back({2, lc_idx});
+                        }
                     }
                 }
             }
@@ -1644,25 +1627,19 @@ HierDesign capture_hierarchy(const ir::Design& design, const tech::LibertyLibrar
             const bool is_seq = is_ff || is_latch;
             hm.total_local_cells++;
             if (is_seq) hm.local_seq_cells++;
-            int lc_idx = 0;
-            if (!collapse_local) {
-                lc_idx = static_cast<int>(hm.local_cells.size());
+            if (hm.local_cells.size() < kMaxLocalCellsPerMod) {
+                const int lc_idx = static_cast<int>(hm.local_cells.size());
                 std::string pname = pr.name.empty()
                                         ? ((is_ff ? "always_ff_" : (is_latch ? "always_latch_" : "always_comb_")) +
                                            std::to_string(pi))
                                         : pr.name;
                 std::string tname = is_ff ? "DFF_PROC" : (is_latch ? "LATCH_PROC" : "COMB_PROC");
                 hm.local_cells.push_back(HierLocalCell{pname, tname, static_cast<uint8_t>(is_seq ? 1 : 0), 1});
+                for (ir::WireId wid : writes) wire_drivers[wid].push_back({2, lc_idx});
+                for (ir::WireId wid : reads) {
+                    if (!writes.count(wid)) wire_sinks[wid].push_back({2, lc_idx});
+                }
             }
-            for (ir::WireId wid : writes) add_unique_ep(wire_drivers[wid], {2, lc_idx});
-            for (ir::WireId wid : reads) {
-                if (!writes.count(wid)) add_unique_ep(wire_sinks[wid], {2, lc_idx});
-            }
-        }
-        if (collapse_local && !hm.local_cells.empty()) {
-            hm.local_cells[0].cat       = hm.local_seq_cells > 0 ? 1 : 0;
-            hm.local_cells[0].name      = hm.local_seq_cells > 0 ? "local_regs_logic" : "local_glue";
-            hm.local_cells[0].type_name = hm.local_seq_cells > 0 ? "LOCAL REGS" : "GLUE LOGIC";
         }
 
         // Propagate wire-level aliases across continuous assignments (`assign a = b`).
