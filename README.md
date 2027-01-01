@@ -11,7 +11,7 @@ Neo is designed to synthesize real-world, industrial-scale SoCs — from 10k-cel
 ## Key Capabilities
 
 - $\color{#2F81F7}{\textsf{\textbf{SystemVerilog / Verilog Frontend (slang)}}}$: Full elaboration of parameterized SystemVerilog hierarchies, packages, structs, unpacked arrays, generate loops, and SRAM/IP blackbox macros.
-- $\color{#2F81F7}{\textsf{\textbf{Synopsys DC-Compatible Tcl Shell}}}$: Supports standard synthesis flows (`analyze`, `elaborate`, `link`, `uniquify`, `create_clock`, `set_input_delay`, `set_output_delay`, `set_driving_cell`, `set_load`, `set_false_path`, `set_multicycle_path`, `set_dont_use`, `compile_ultra -gate_clock`, `write -format verilog`, `write_sdc`, `set_svf`, `report_qor`, `report_area`, `report_timing`, `check_design`).
+- $\color{#2F81F7}{\textsf{\textbf{Synopsys DC-Compatible Tcl Shell}}}$: Supports standard synthesis flows (`analyze`, `elaborate`, `link`, `uniquify`, `create_clock`, `set_input_delay`, `set_output_delay`, `set_driving_cell`, `set_load`, `set_false_path`, `set_multicycle_path`, `set_dont_use`, `compile_ultra -gate_clock`, `write -format verilog`, `write_sdc`, `set_svf`, `report_qor`, `report_area`, `report_timing`, `check_design`, `start_gui`, `stop_gui`).
 - $\color{#2F81F7}{\textsf{\textbf{Word-Level and Datapath Optimization}}}$ (`DP_OP`):
   - Automatic **Radix-4 Booth** + timing-aware **Dadda/Wallace CSA** multiplier/MAC trees and multi-multiplier CSA fusion (`a*b + c*d + ...`).
   - Timing-driven adder architecture selection (**Ripple-Carry / Brent-Kung / Kogge-Stone**), carry-save extraction, mux-tree restructuring, bit-level COI sweeping, and register/ICG clock-gating inference.
@@ -112,7 +112,7 @@ ctest --test-dir build --output-on-failure
 
 *(To reuse an existing `abc` / `yosys-abc` binary on `$PATH` or `$NEO_ABC_BIN` instead of building ABC, pass `-DNEO_FETCH_ABC=OFF`.)*
 
-The unit & integration test suite (`neo_tests`) runs **64 test suites (0 failures)** covering IR, RTL lowering, word-level optimizations, datapath/CSA synthesis, Liberty NLDM parsing, STA/SDC (including `write_sdc`/`read_sdc` round-trip), ABC mapping, timing/area optimization, Tcl shell flows, and SAT formal equivalence.
+The unit & integration test suite (`neo_tests`) runs **65 test suites (0 failures)** covering IR, RTL lowering, word-level optimizations, datapath/CSA synthesis, Liberty NLDM parsing, STA/SDC (including `write_sdc`/`read_sdc` round-trip), ABC mapping, timing/area optimization, Tcl shell flows, `start_gui` WebGL2 HTTP endpoints, and SAT formal equivalence.
 
 ---
 
@@ -144,8 +144,11 @@ See [`benchmarks/README.md`](benchmarks/README.md) for full details on all inclu
     --liberty pdk/nangate45/lib/NangateOpenCellLibrary_typical.lib \
     --clock-period 1.0 --stat --verify -o counter_asic.v
 
-# Launch interactive DC-compatible Tcl shell
+# Launch interactive DC-compatible Tcl shell (run `start_gui` inside to open the WebGL2 browser GUI)
 ./build/neo
+
+# Synthesize ArrayMultiplier and launch the GPU-accelerated WebGL2 GUI in your browser
+./build/neo -f <(sed 's/^exit/start_gui -wait/' benchmarks/array_multiplier/run_array_mult_ng45.tcl)
 
 # Formally check equivalence between two SystemVerilog implementations
 ./build/neo equiv tests/fixtures/counter.sv tests/fixtures/counter_ternary.sv
@@ -158,9 +161,10 @@ See [`benchmarks/README.md`](benchmarks/README.md) for full details on all inclu
 ```text
 .
 ├── docs/                # Introductory algorithms & synthesis flow guide (ALGORITHMS.md)
+├── gui/                 # WebGL2 GPU-accelerated HTML schematic & timing explorer (`start_gui`)
 ├── include/neo/         # C++ headers (IR, frontend, passes, dw/arith_ip, tech/liberty, sta, formal, tcl)
 ├── src/                 # Implementation (~32k LOC C++)
-├── tests/               # 64 unit, ASIC synthesis, STA/SDC, Tcl, and formal SAT tests
+├── tests/               # 65 unit, ASIC synthesis, STA/SDC, Tcl/GUI, and formal SAT tests
 ├── pdk/                 # Bundled open-source PDK
 │   └── nangate45/       # FreePDK45 Liberty, LEF, and FakeRAM45 SRAM macros
 ├── results/             # Final gate-level netlists & reports (NV_nvdla, Wally, ArrayMultiplier)

@@ -58,6 +58,7 @@ add_library(neo_core
     src/sta/sdc.cpp
     src/sta/sta.cpp
     src/tcl/tcl_shell.cpp
+    src/gui/gui_server.cpp
     src/backend/verilog_writer.cpp
     src/frontend/slang_frontend.cpp
     src/formal/sat_solver.cpp
@@ -84,8 +85,12 @@ endif()
 if (NOT TCL_INCLUDE_PATH OR NOT TCL_LIBRARY)
     message(FATAL_ERROR "Tcl development headers/library not found (e.g. install tcl-dev).")
 endif()
+find_package(Threads REQUIRED)
 target_include_directories(neo_core PRIVATE ${TCL_INCLUDE_PATH})
-target_link_libraries(neo_core PRIVATE ${TCL_LIBRARY})
+target_link_libraries(neo_core PRIVATE ${TCL_LIBRARY} Threads::Threads)
+target_compile_definitions(neo_core PRIVATE
+    NEO_GUI_HTML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/gui/index.html"
+)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(neo_core PRIVATE -Wall -Wextra -Wpedantic)

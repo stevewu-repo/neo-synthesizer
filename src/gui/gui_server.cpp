@@ -1,0 +1,1138 @@
+// Copyright 2026 Steve Wu
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "neo/gui/gui_server.hpp"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <map>
+#include <queue>
+#include <set>
+#include <sstream>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace neo::gui {
+
+namespace {
+
+std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+        }
+    }
+    return out;
+}
+
+std::string json_num(double v) {
+    if (!std::isfinite(v)) return "0";
+    std::ostringstream oss;
+    oss << std::setprecision(6) << v;
+    return oss.str();
+}
+
+std::string url_decode(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size()) {
+            char hex[3] = {s[i + 1], s[i + 2], '\0'};
+            char* end = nullptr;
+            long v = std::strtol(hex, &end, 16);
+            if (end == hex + 2) {
+                out.push_back(static_cast<char>(v));
+                i += 2;
+                continue;
+            }
+        } else if (s[i] == '+') {
+            out.push_back(' ');
+            continue;
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+std::unordered_map<std::string, std::string> parse_query(const std::string& q) {
+    std::unordered_map<std::string, std::string> params;
+    size_t pos = 0;
+    while (pos < q.size()) {
+        size_t amp = q.find('&', pos);
+        if (amp == std::string::npos) amp = q.size();
+        std::string pair = q.substr(pos, amp - pos);
+        size_t eq = pair.find('=');
+        if (eq != std::string::npos) {
+            params[url_decode(pair.substr(0, eq))] = url_decode(pair.substr(eq + 1));
+        } else if (!pair.empty()) {
+            params[url_decode(pair)] = "";
+        }
+        pos = amp + 1;
+    }
+    return params;
+}
+
+bool is_cell_output_port(const ir::Cell& c, const std::string& pname, const tech::LibertyLibrary* lib) {
+    if ((c.kind == ir::CellKind::TargetCell || c.kind == ir::CellKind::Instance) && lib) {
+        if (const auto* lc = lib->find_cell(c.type_name)) {
+            if (const auto* pin = lc->find_pin(pname)) {
+                return pin->direction == tech::PinDir::Output || pin->direction == tech::PinDir::InOut;
+            }
+        }
+    }
+    if (c.kind == ir::CellKind::GFa || c.kind == ir::CellKind::GHa) {
+        return pname == "S" || pname == "CO";
+    }
+    return pname == "Y" || pname == "Q" || pname == "QN" || pname == "ZN" ||
+           pname == "Z" || pname == "GCLK" || pname == "ECK" || pname == "SO" ||
+           pname == "S" || pname == "CO" || pname == "rd_out" || pname == "dout" ||
+           pname == "dout0" || pname == "dout1";
+}
+
+uint8_t classify_cell(const ir::Cell& c, const tech::LibertyLibrary* lib) {
+    if (c.kind == ir::CellKind::Instance) {
+        if (lib) {
+            if (const auto* lc = lib->find_cell(c.type_name)) {
+                if (lc->is_macro) return 2;
+                if (lc->is_sequential || lc->is_clock_gate) return 1;
+            }
+        }
+        return 2; // macro / submodule instance
+    }
+    if (c.kind == ir::CellKind::TargetCell && lib) {
+        if (const auto* lc = lib->find_cell(c.type_name)) {
+            if (lc->is_macro) return 2;
+            if (lc->is_sequential || lc->is_clock_gate) return 1;
+            return 0;
+        }
+    }
+    if (ir::is_sequential_cell(c.kind)) {
+        return 1; // seq
+    }
+    return 0; // comb
+}
+
+std::string hierarchy_prefix(const std::string& cell_name) {
+    // Flattened Neo hierarchy names use "__" as separator (e.g. u_partition_a__u_cmac__...).
+    size_t pos = cell_name.find("__");
+    if (pos != std::string::npos && pos > 0) {
+        // If top wrapper is a single outer prefix like "u_soc", descend one level for richer treemap.
+        std::string p1 = cell_name.substr(0, pos);
+        size_t pos2 = cell_name.find("__", pos + 2);
+        if (pos2 != std::string::npos && (p1 == "u_soc" || p1 == "u_core" || p1 == "u_partition_c" ||
+                                          p1 == "u_partition_a" || p1 == "u_partition_p" ||
+                                          p1 == "u_partition_o" || p1 == "u_partition_m")) {
+            return cell_name.substr(0, pos2);
+        }
+        return p1;
+    }
+    size_t slash = cell_name.find('/');
+    if (slash != std::string::npos && slash > 0) {
+        return cell_name.substr(0, slash);
+    }
+    if (cell_name.rfind("_abc_", 0) == 0 || cell_name.rfind("_cell_", 0) == 0 ||
+        cell_name.rfind("_hfn_", 0) == 0) {
+        return "(top_flat)";
+    }
+    return "(top)";
+}
+
+std::string cell_vt_class(const std::string& type_name) {
+    if (type_name.find("SLVT") != std::string::npos || type_name.find("ULVT") != std::string::npos) return "ULVT";
+    if (type_name.find("LVT") != std::string::npos) return "LVT";
+    if (type_name.find("HVT") != std::string::npos) return "HVT";
+    return "RVT";
+}
+
+void send_all(int fd, const void* data, size_t len) {
+    const char* p = static_cast<const char*>(data);
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = ::send(fd, p + sent, len - sent, 0);
+        if (n <= 0) break;
+        sent += static_cast<size_t>(n);
+    }
+}
+
+void send_http_response(int fd, const char* status, const char* content_type,
+                        const void* body, size_t body_len) {
+    std::ostringstream hdr;
+    hdr << "HTTP/1.1 " << status << "\r\n"
+        << "Content-Type: " << content_type << "\r\n"
+        << "Content-Length: " << body_len << "\r\n"
+        << "Cache-Control: no-store\r\n"
+        << "Connection: close\r\n\r\n";
+    std::string h = hdr.str();
+    send_all(fd, h.data(), h.size());
+    if (body_len > 0) send_all(fd, body, body_len);
+}
+
+void send_http_text(int fd, const char* status, const char* content_type, const std::string& body) {
+    send_http_response(fd, status, content_type, body.data(), body.size());
+}
+
+/// Simple binary-space-partitioning treemap layout over sorted weighted groups.
+void layout_treemap_rect(std::vector<std::pair<size_t, double>>& items,
+                         size_t begin, size_t end,
+                         float x, float y, float w, float h,
+                         std::vector<std::array<float, 4>>& out_rects) {
+    if (begin >= end) return;
+    if (end - begin == 1) {
+        out_rects[items[begin].first] = {x, y, w, h};
+        return;
+    }
+    double total = 0.0;
+    for (size_t i = begin; i < end; ++i) total += items[i].second;
+    if (total <= 0.0) {
+        double frac = 1.0 / static_cast<double>(end - begin);
+        for (size_t i = begin; i < end; ++i) {
+            out_rects[items[i].first] = {
+                x + static_cast<float>((i - begin) * frac) * w, y,
+                static_cast<float>(frac) * w, h
+            };
+        }
+        return;
+    }
+    double acc = 0.0;
+    size_t split = begin + 1;
+    for (size_t i = begin; i < end - 1; ++i) {
+        acc += items[i].second;
+        split = i + 1;
+        if (acc >= total * 0.5) break;
+    }
+    float ratio = static_cast<float>(acc / total);
+    if (w >= h) {
+        float w1 = w * ratio;
+        layout_treemap_rect(items, begin, split, x, y, w1, h, out_rects);
+        layout_treemap_rect(items, split, end, x + w1, y, w - w1, h, out_rects);
+    } else {
+        float h1 = h * ratio;
+        layout_treemap_rect(items, begin, split, x, y, w, h1, out_rects);
+        layout_treemap_rect(items, split, end, x, y + h1, w, h - h1, out_rects);
+    }
+}
+
+} // namespace
+
+GuiServer::GuiServer() = default;
+
+GuiServer::~GuiServer() {
+    stop();
+}
+
+std::string GuiServer::url() const {
+    return "http://127.0.0.1:" + std::to_string(port_.load());
+}
+
+bool GuiServer::open_in_browser(const std::string& target_url) {
+    // Only allow loopback URLs to be passed to shell launcher.
+    if (target_url.rfind("http://127.0.0.1:", 0) != 0) return false;
+#if defined(__APPLE__)
+    std::string cmd = "open \"" + target_url + "\" >/dev/null 2>&1 &";
+#else
+    std::string cmd = "xdg-open \"" + target_url + "\" >/dev/null 2>&1 &";
+#endif
+    return std::system(cmd.c_str()) == 0;
+}
+
+bool GuiServer::start(GuiContext ctx, uint16_t requested_port, std::string* err_out) {
+    stop();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        ctx_ = ctx;
+        overview_dirty_ = true;
+    }
+
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        if (err_out) *err_out = "failed to create loopback socket";
+        return false;
+    }
+    int opt = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(requested_port);
+
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        ::close(fd);
+        if (err_out) *err_out = "failed to bind 127.0.0.1:" + std::to_string(requested_port);
+        return false;
+    }
+    if (::listen(fd, 32) < 0) {
+        ::close(fd);
+        if (err_out) *err_out = "failed to listen on loopback socket";
+        return false;
+    }
+
+    sockaddr_in bound{};
+    socklen_t blen = sizeof(bound);
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &blen) == 0) {
+        port_.store(ntohs(bound.sin_port));
+    } else {
+        port_.store(requested_port);
+    }
+
+    listen_fd_ = fd;
+    running_.store(true);
+    thread_ = std::thread([this]() { serve_loop(); });
+    return true;
+}
+
+void GuiServer::update_context(GuiContext ctx) {
+    std::lock_guard<std::mutex> lk(mu_);
+    ctx_ = ctx;
+    overview_dirty_ = true;
+}
+
+void GuiServer::stop() {
+    running_.store(false);
+    if (listen_fd_ >= 0) {
+        ::shutdown(listen_fd_, SHUT_RDWR);
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+    }
+    if (thread_.joinable()) {
+        thread_.join();
+    }
+    port_.store(0);
+}
+
+void GuiServer::serve_loop() {
+    while (running_.load()) {
+        pollfd pfd{};
+        pfd.fd = listen_fd_;
+        pfd.events = POLLIN;
+        // 100 ms poll timeout ensures stop_gui exits promptly without busy-waiting.
+        int rc = ::poll(&pfd, 1, 100);
+        if (rc <= 0) continue;
+        if (!(pfd.revents & POLLIN)) continue;
+
+        sockaddr_in cli{};
+        socklen_t clen = sizeof(cli);
+        int cfd = ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&cli), &clen);
+        if (cfd < 0) continue;
+        handle_client(cfd);
+        ::close(cfd);
+    }
+}
+
+void GuiServer::handle_client(int client_fd) {
+    // 2s receive timeout prevents stalled connections from blocking the single listener.
+    timeval tv{};
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    char buf[4096];
+    ssize_t n = ::recv(client_fd, buf, sizeof(buf) - 1, 0);
+    if (n <= 0) return;
+    buf[n] = '\0';
+
+    std::istringstream req(buf);
+    std::string method, target;
+    req >> method >> target;
+    if (method != "GET") {
+        send_http_text(client_fd, "405 Method Not Allowed", "text/plain", "Only GET is supported\n");
+        return;
+    }
+
+    std::string path = target;
+    std::string query;
+    size_t qpos = target.find('?');
+    if (qpos != std::string::npos) {
+        path = target.substr(0, qpos);
+        query = target.substr(qpos + 1);
+    }
+    auto params = parse_query(query);
+
+    if (path == "/" || path == "/index.html") {
+        send_http_text(client_fd, "200 OK", "text/html; charset=utf-8", build_index_html());
+    } else if (path == "/api/summary") {
+        send_http_text(client_fd, "200 OK", "application/json", build_summary_json());
+    } else if (path == "/api/paths") {
+        uint32_t max_p = 30;
+        if (params.count("max")) {
+            int v = std::atoi(params["max"].c_str());
+            if (v > 0 && v <= 200) max_p = static_cast<uint32_t>(v);
+        }
+        send_http_text(client_fd, "200 OK", "application/json", build_paths_json(max_p));
+    } else if (path == "/api/cone") {
+        int path_idx = -1;
+        if (params.count("path")) path_idx = std::atoi(params["path"].c_str());
+        std::string cell_q = params.count("cell") ? params["cell"] : "";
+        int depth = 2;
+        if (params.count("depth")) depth = std::clamp(std::atoi(params["depth"].c_str()), 0, 5);
+        send_http_text(client_fd, "200 OK", "application/json", build_cone_json(path_idx, cell_q, depth));
+    } else if (path == "/api/overview_meta") {
+        send_http_text(client_fd, "200 OK", "application/json", build_overview_meta_json());
+    } else if (path == "/api/overview") {
+        std::string mode = params.count("color") ? params["color"] : "slack";
+        auto bin = build_overview_binary(mode);
+        send_http_response(client_fd, "200 OK", "application/octet-stream", bin.data(), bin.size());
+    } else if (path == "/api/pick") {
+        float x = params.count("x") ? std::strtof(params["x"].c_str(), nullptr) : -1.0f;
+        float y = params.count("y") ? std::strtof(params["y"].c_str(), nullptr) : -1.0f;
+        send_http_text(client_fd, "200 OK", "application/json", build_pick_json(x, y));
+    } else if (path == "/api/search") {
+        std::string q = params.count("q") ? params["q"] : "";
+        uint32_t lim = 40;
+        if (params.count("limit")) {
+            int v = std::atoi(params["limit"].c_str());
+            if (v > 0 && v <= 200) lim = static_cast<uint32_t>(v);
+        }
+        send_http_text(client_fd, "200 OK", "application/json", build_search_json(q, lim));
+    } else {
+        send_http_text(client_fd, "404 Not Found", "text/plain", "Not Found\n");
+    }
+}
+
+std::string GuiServer::build_index_html() {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> candidates;
+#ifdef NEO_GUI_HTML_PATH
+    candidates.emplace_back(NEO_GUI_HTML_PATH);
+#endif
+    candidates.emplace_back("gui/index.html");
+    candidates.emplace_back("../gui/index.html");
+    for (const auto& p : candidates) {
+        std::ifstream ifs(p);
+        if (ifs) {
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            return ss.str();
+        }
+    }
+    return "<!doctype html><html><body><h2>Neo GUI HTML not found (expected gui/index.html)</h2></body></html>";
+}
+
+void GuiServer::rebuild_overview_locked() {
+    if (!overview_dirty_) return;
+    overview_dirty_ = false;
+    overview_cells_.clear();
+    overview_groups_.clear();
+    if (!ctx_.top_module) return;
+
+    const ir::Module& mod = *ctx_.top_module;
+    const sta::StaReport* rep = ctx_.sta_report;
+
+    // 1. Group cells by hierarchy prefix and compute slack range.
+    std::unordered_map<std::string, uint16_t> grp_idx;
+    std::vector<std::vector<uint32_t>> grp_members;
+    double min_s = std::numeric_limits<double>::infinity();
+    double max_s = -std::numeric_limits<double>::infinity();
+
+    for (uint32_t ci = 0; ci < mod.cells.size(); ++ci) {
+        const auto& c = mod.cells[ci];
+        std::string gname = hierarchy_prefix(c.name);
+        auto it = grp_idx.find(gname);
+        uint16_t gid = 0;
+        if (it == grp_idx.end()) {
+            gid = static_cast<uint16_t>(overview_groups_.size());
+            grp_idx[gname] = gid;
+            overview_groups_.push_back(OverviewGroup{gname, 0, 0, 0, 0, 0, 0.0});
+            grp_members.emplace_back();
+        } else {
+            gid = it->second;
+        }
+        grp_members[gid].push_back(ci);
+        overview_groups_[gid].cell_count++;
+        double area = 1.0;
+        if ((c.kind == ir::CellKind::TargetCell || c.kind == ir::CellKind::Instance) && ctx_.library) {
+            if (const auto* lc = ctx_.library->find_cell(c.type_name)) {
+                area = std::max(0.25, lc->area);
+            }
+        } else if (c.kind == ir::CellKind::Instance) {
+            area = 64.0;
+        }
+        overview_groups_[gid].area += area;
+        if (rep && ci < rep->cell_slack.size() && std::isfinite(rep->cell_slack[ci]) &&
+            std::abs(rep->cell_slack[ci]) < 1e6) {
+            min_s = std::min(min_s, rep->cell_slack[ci]);
+            max_s = std::max(max_s, rep->cell_slack[ci]);
+        }
+    }
+    if (!std::isfinite(min_s)) { min_s = -0.1; max_s = 1.0; }
+    if (max_s - min_s < 1e-4) max_s = min_s + 1.0;
+    overview_min_slack_ = min_s;
+    overview_max_slack_ = max_s;
+
+    // Cap displayed hierarchy groups to top 48 by cell count (merging tiny tail into "(other)")
+    // so the treemap stays crisp and legible on 286k-cell SoCs.
+    constexpr size_t kMaxTreemapGroups = 48;
+    if (overview_groups_.size() > kMaxTreemapGroups) {
+        std::vector<size_t> order(overview_groups_.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            return overview_groups_[a].cell_count > overview_groups_[b].cell_count;
+        });
+        std::vector<OverviewGroup> kept;
+        std::vector<std::vector<uint32_t>> kept_m;
+        kept.reserve(kMaxTreemapGroups);
+        kept_m.reserve(kMaxTreemapGroups);
+        for (size_t i = 0; i < kMaxTreemapGroups - 1; ++i) {
+            kept.push_back(overview_groups_[order[i]]);
+            kept_m.push_back(std::move(grp_members[order[i]]));
+        }
+        OverviewGroup other{"(other)", 0, 0, 0, 0, 0, 0.0};
+        std::vector<uint32_t> other_m;
+        for (size_t i = kMaxTreemapGroups - 1; i < order.size(); ++i) {
+            other.cell_count += overview_groups_[order[i]].cell_count;
+            other.area += overview_groups_[order[i]].area;
+            auto& src = grp_members[order[i]];
+            other_m.insert(other_m.end(), src.begin(), src.end());
+        }
+        kept.push_back(std::move(other));
+        kept_m.push_back(std::move(other_m));
+        overview_groups_ = std::move(kept);
+        grp_members = std::move(kept_m);
+    }
+
+    // 2. Compute treemap bounding rectangles in normalized [0..1] x [0..1] canvas space.
+    std::vector<std::pair<size_t, double>> weights;
+    weights.reserve(overview_groups_.size());
+    for (size_t i = 0; i < overview_groups_.size(); ++i) {
+        weights.emplace_back(i, std::max(1.0, static_cast<double>(overview_groups_[i].cell_count)));
+    }
+    std::sort(weights.begin(), weights.end(), [](const auto& a, const auto& b) {
+        return a.second > b.second;
+    });
+    std::vector<std::array<float, 4>> rects(overview_groups_.size());
+    layout_treemap_rect(weights, 0, weights.size(), 0.01f, 0.01f, 0.98f, 0.98f, rects);
+
+    overview_cells_.reserve(mod.cells.size());
+    for (size_t g = 0; g < overview_groups_.size(); ++g) {
+        const float pad = 0.003f;
+        float gx = rects[g][0] + pad;
+        float gy = rects[g][1] + pad;
+        float gw = std::max(0.002f, rects[g][2] - 2.0f * pad);
+        float gh = std::max(0.002f, rects[g][3] - 2.0f * pad);
+        overview_groups_[g].x = gx;
+        overview_groups_[g].y = gy;
+        overview_groups_[g].w = gw;
+        overview_groups_[g].h = gh;
+
+        auto& members = grp_members[g];
+        // Sort cells inside each module by slack (critical cells clustered in top-left of module).
+        if (rep && !rep->cell_slack.empty()) {
+            std::sort(members.begin(), members.end(), [&](uint32_t a, uint32_t b) {
+                double sa = (a < rep->cell_slack.size()) ? rep->cell_slack[a] : 1e9;
+                double sb = (b < rep->cell_slack.size()) ? rep->cell_slack[b] : 1e9;
+                return sa < sb;
+            });
+        }
+        const size_t n = members.size();
+        if (n == 0) continue;
+        const float aspect = std::max(0.1f, gw / gh);
+        uint32_t cols = std::max(1u, static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<double>(n) * aspect))));
+        uint32_t rows = std::max(1u, static_cast<uint32_t>((n + cols - 1) / cols));
+        const float cw = gw / static_cast<float>(cols);
+        const float ch = gh / static_cast<float>(rows);
+        const float cell_pad_x = cw * 0.10f;
+        const float cell_pad_y = ch * 0.10f;
+
+        for (size_t idx = 0; idx < n; ++idx) {
+            uint32_t ci = members[idx];
+            uint32_t r = static_cast<uint32_t>(idx / cols);
+            uint32_t col = static_cast<uint32_t>(idx % cols);
+            OverviewCell oc;
+            oc.x = gx + static_cast<float>(col) * cw + cell_pad_x;
+            oc.y = gy + static_cast<float>(r) * ch + cell_pad_y;
+            oc.w = std::max(cw - 2.0f * cell_pad_x, cw * 0.5f);
+            oc.h = std::max(ch - 2.0f * cell_pad_y, ch * 0.5f);
+            oc.cell_id = ci;
+            oc.category = classify_cell(mod.cells[ci], ctx_.library);
+            oc.group_id = static_cast<uint16_t>(g);
+            if (rep && ci < rep->cell_slack.size() && std::isfinite(rep->cell_slack[ci]) &&
+                std::abs(rep->cell_slack[ci]) < 1e6) {
+                double s = rep->cell_slack[ci];
+                // Map negative slacks to [0..0.45], near-zero [0..0.15ns] to [0.45..0.70], positive to [0.70..1.0].
+                if (s < 0.0) {
+                    double denom = std::max(0.05, -min_s);
+                    oc.slack_norm = static_cast<float>(std::clamp(0.45 * (1.0 + s / denom), 0.0, 0.45));
+                } else {
+                    double denom = std::max(0.15, max_s);
+                    oc.slack_norm = static_cast<float>(std::clamp(0.45 + 0.55 * (s / denom), 0.45, 1.0));
+                }
+            } else {
+                oc.slack_norm = 0.85f;
+            }
+            overview_cells_.push_back(oc);
+        }
+    }
+}
+
+std::string GuiServer::build_summary_json() {
+    std::lock_guard<std::mutex> lk(mu_);
+    rebuild_overview_locked();
+    const ir::Module* mod = ctx_.top_module;
+    const sta::StaReport* rep = ctx_.sta_report;
+
+    std::ostringstream oss;
+    oss << "{";
+    oss << "\"design\":\"" << json_escape(ctx_.design_name.empty() ? (mod ? mod->name : "(none)") : ctx_.design_name) << "\",";
+    oss << "\"library\":\"" << json_escape(ctx_.library ? ctx_.library->name : "(none)") << "\",";
+    oss << "\"wire_load\":\"" << json_escape(rep ? rep->active_wire_load : "") << "\",";
+    oss << "\"total_cells\":" << (mod ? mod->cells.size() : 0) << ",";
+    oss << "\"total_wires\":" << (mod ? mod->wires.size() : 0) << ",";
+    oss << "\"comb_cells\":" << (rep ? rep->comb_cells : 0) << ",";
+    oss << "\"seq_cells\":" << (rep ? rep->seq_cells : 0) << ",";
+    oss << "\"macro_cells\":" << (rep ? rep->macro_cells : 0) << ",";
+    oss << "\"total_area\":" << json_num(rep ? rep->total_area : 0.0) << ",";
+    oss << "\"comb_area\":" << json_num(rep ? rep->comb_area : 0.0) << ",";
+    oss << "\"seq_area\":" << json_num(rep ? rep->seq_area : 0.0) << ",";
+    oss << "\"macro_area\":" << json_num(rep ? rep->macro_area : 0.0) << ",";
+    oss << "\"clock_period_ns\":" << json_num(rep ? rep->clock_period_ns : 0.0) << ",";
+    oss << "\"min_slack_ns\":" << json_num(rep ? rep->min_slack_ns : 0.0) << ",";
+    oss << "\"wns_ns\":" << json_num(rep ? rep->wns_ns : 0.0) << ",";
+    oss << "\"tns_ns\":" << json_num(rep ? rep->tns_ns : 0.0) << ",";
+    oss << "\"violating_endpoints\":" << (rep ? rep->violating_endpoints : 0) << ",";
+    oss << "\"total_endpoints\":" << (rep ? rep->total_endpoints : 0) << ",";
+
+    // Slack histogram (24 uniform bins across endpoint slacks).
+    oss << "\"histogram\":[";
+    if (rep && !rep->endpoint_slacks.empty()) {
+        double lo = std::numeric_limits<double>::infinity();
+        double hi = -std::numeric_limits<double>::infinity();
+        for (const auto& kv : rep->endpoint_slacks) {
+            if (!std::isfinite(kv.second) || std::abs(kv.second) > 1e5) continue;
+            lo = std::min(lo, kv.second);
+            hi = std::max(hi, kv.second);
+        }
+        if (std::isfinite(lo) && std::isfinite(hi)) {
+            if (hi - lo < 1e-4) { lo -= 0.05; hi += 0.05; }
+            constexpr int kBins = 24;
+            std::vector<uint32_t> counts(kBins, 0);
+            double step = (hi - lo) / kBins;
+            for (const auto& kv : rep->endpoint_slacks) {
+                if (!std::isfinite(kv.second) || std::abs(kv.second) > 1e5) continue;
+                int b = std::clamp(static_cast<int>((kv.second - lo) / step), 0, kBins - 1);
+                counts[b]++;
+            }
+            for (int b = 0; b < kBins; ++b) {
+                if (b > 0) oss << ",";
+                oss << "{\"lo\":" << json_num(lo + b * step)
+                    << ",\"hi\":" << json_num(lo + (b + 1) * step)
+                    << ",\"count\":" << counts[b] << "}";
+            }
+        }
+    }
+    oss << "],";
+
+    // Hierarchy groups sorted by area descending.
+    std::vector<size_t> gorder(overview_groups_.size());
+    for (size_t i = 0; i < gorder.size(); ++i) gorder[i] = i;
+    std::sort(gorder.begin(), gorder.end(), [&](size_t a, size_t b) {
+        return overview_groups_[a].area > overview_groups_[b].area;
+    });
+    oss << "\"hierarchy\":[";
+    for (size_t i = 0; i < std::min<size_t>(gorder.size(), 20); ++i) {
+        const auto& g = overview_groups_[gorder[i]];
+        if (i > 0) oss << ",";
+        oss << "{\"name\":\"" << json_escape(g.name)
+            << "\",\"cells\":" << g.cell_count
+            << ",\"area\":" << json_num(g.area) << "}";
+    }
+    oss << "],";
+
+    // Top standard-cell types by count.
+    oss << "\"top_cells\":[";
+    if (rep) {
+        std::vector<std::pair<std::string, uint32_t>> tc(rep->cell_counts.begin(), rep->cell_counts.end());
+        std::sort(tc.begin(), tc.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        for (size_t i = 0; i < std::min<size_t>(tc.size(), 16); ++i) {
+            if (i > 0) oss << ",";
+            oss << "{\"type\":\"" << json_escape(tc[i].first)
+                << "\",\"count\":" << tc[i].second << "}";
+        }
+    }
+    oss << "]}";
+    return oss.str();
+}
+
+std::string GuiServer::build_paths_json(uint32_t max_paths) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const sta::StaReport* rep = ctx_.sta_report;
+    std::ostringstream oss;
+    oss << "{\"paths\":[";
+    if (rep) {
+        size_t lim = std::min<size_t>(max_paths, rep->top_paths.size());
+        for (size_t i = 0; i < lim; ++i) {
+            const auto& tp = rep->top_paths[i];
+            if (i > 0) oss << ",";
+            oss << "{\"index\":" << i
+                << ",\"startpoint\":\"" << json_escape(tp.startpoint) << "\""
+                << ",\"endpoint\":\"" << json_escape(tp.endpoint) << "\""
+                << ",\"clock\":\"" << json_escape(tp.clock_name) << "\""
+                << ",\"period_ns\":" << json_num(tp.clock_period_ns)
+                << ",\"arrival_ns\":" << json_num(tp.data_arrival_ns)
+                << ",\"required_ns\":" << json_num(tp.data_required_ns)
+                << ",\"slack_ns\":" << json_num(tp.slack_ns)
+                << ",\"levels\":" << tp.steps.size()
+                << ",\"steps\":[";
+            for (size_t s = 0; s < tp.steps.size(); ++s) {
+                const auto& st = tp.steps[s];
+                if (s > 0) oss << ",";
+                oss << "{\"cell\":\"" << json_escape(st.cell_name) << "\""
+                    << ",\"type\":\"" << json_escape(st.cell_type) << "\""
+                    << ",\"signal\":\"" << json_escape(st.signal_name) << "\""
+                    << ",\"delay_ns\":" << json_num(st.stage_delay_ns)
+                    << ",\"wire_delay_ns\":" << json_num(st.wire_delay_ns)
+                    << ",\"arrival_ns\":" << json_num(st.arrival_ns)
+                    << ",\"load_pf\":" << json_num(st.load_cap_pf)
+                    << ",\"slew_ns\":" << json_num(st.output_slew_ns)
+                    << ",\"edge\":\"" << st.transition << "\"}";
+            }
+            oss << "]}";
+        }
+    }
+    oss << "]}";
+    return oss.str();
+}
+
+std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_query, int depth) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const ir::Module* mod = ctx_.top_module;
+    const sta::StaReport* rep = ctx_.sta_report;
+    if (!mod) return "{\"nodes\":[],\"edges\":[]}";
+
+    // Map cell name -> cell index, and wire bit -> driving cell & sink cells.
+    std::unordered_map<std::string, uint32_t> name_to_cell;
+    name_to_cell.reserve(mod->cells.size());
+    for (uint32_t ci = 0; ci < mod->cells.size(); ++ci) {
+        name_to_cell[mod->cells[ci].name] = ci;
+    }
+
+    auto bit_key = [](ir::WireId wid, uint32_t bit) -> uint64_t {
+        return (static_cast<uint64_t>(wid) << 32) | static_cast<uint64_t>(bit);
+    };
+
+    std::unordered_map<uint64_t, uint32_t> bit_driver;
+    std::unordered_map<uint64_t, std::vector<uint32_t>> bit_sinks;
+    for (uint32_t ci = 0; ci < mod->cells.size(); ++ci) {
+        const auto& c = mod->cells[ci];
+        for (const auto& [pname, sig] : c.ports) {
+            bool is_out = is_cell_output_port(c, pname, ctx_.library);
+            for (const auto& b : sig.to_bits()) {
+                if (b.is_const()) continue;
+                uint64_t k = bit_key(*b.wire, b.offset);
+                if (is_out) bit_driver[k] = ci;
+                else bit_sinks[k].push_back(ci);
+            }
+        }
+    }
+
+    // Seed cells from critical path or searched cell name.
+    std::unordered_set<uint32_t> selected;
+    std::unordered_set<uint32_t> on_path_cells;
+    std::vector<uint32_t> path_order;
+    std::string title;
+
+    if (!cell_query.empty()) {
+        auto it = name_to_cell.find(cell_query);
+        if (it != name_to_cell.end()) {
+            selected.insert(it->second);
+            on_path_cells.insert(it->second);
+            title = "Cone around " + cell_query;
+        } else {
+            // Fallback substring match.
+            for (uint32_t ci = 0; ci < mod->cells.size(); ++ci) {
+                if (mod->cells[ci].name.find(cell_query) != std::string::npos) {
+                    selected.insert(ci);
+                    on_path_cells.insert(ci);
+                    title = "Cone around " + mod->cells[ci].name;
+                    break;
+                }
+            }
+        }
+    } else if (rep && !rep->top_paths.empty()) {
+        int pidx = std::clamp(path_idx < 0 ? 0 : path_idx, 0, static_cast<int>(rep->top_paths.size()) - 1);
+        const auto& tp = rep->top_paths[static_cast<size_t>(pidx)];
+        title = "Timing Path #" + std::to_string(pidx + 1) + " (" + tp.startpoint + " -> " + tp.endpoint + ")";
+        auto add_name = [&](const std::string& nm) {
+            std::string base = nm;
+            size_t slash = base.find('/');
+            if (slash != std::string::npos) base = base.substr(0, slash);
+            auto it = name_to_cell.find(base);
+            if (it != name_to_cell.end()) {
+                selected.insert(it->second);
+                on_path_cells.insert(it->second);
+                path_order.push_back(it->second);
+            }
+        };
+        add_name(tp.startpoint);
+        for (const auto& st : tp.steps) add_name(st.cell_name);
+        add_name(tp.endpoint);
+        // For critical path views, default to depth=1 neighbor context so side loads/inputs show cleanly.
+        if (depth > 1 && selected.size() > 12) depth = 1;
+    }
+
+    if (selected.empty()) {
+        // Fallback: first up to 40 cells if no STA paths exist yet.
+        title = mod->name + " (top cells)";
+        for (uint32_t ci = 0; ci < std::min<uint32_t>(40, static_cast<uint32_t>(mod->cells.size())); ++ci) {
+            selected.insert(ci);
+        }
+    }
+
+    // Bounded BFS expansion (fanin + fanout) capped at 240 cells for crisp schematic readability.
+    constexpr size_t kMaxConeCells = 240;
+    std::vector<uint32_t> frontier(selected.begin(), selected.end());
+    for (int d = 0; d < depth && selected.size() < kMaxConeCells; ++d) {
+        std::vector<uint32_t> next_f;
+        for (uint32_t ci : frontier) {
+            const auto& c = mod->cells[ci];
+            for (const auto& [pname, sig] : c.ports) {
+                bool is_out = is_cell_output_port(c, pname, ctx_.library);
+                for (const auto& b : sig.to_bits()) {
+                    if (b.is_const()) continue;
+                    uint64_t k = bit_key(*b.wire, b.offset);
+                    if (!is_out) {
+                        auto dit = bit_driver.find(k);
+                        if (dit != bit_driver.end() && selected.size() < kMaxConeCells) {
+                            if (selected.insert(dit->second).second) next_f.push_back(dit->second);
+                        }
+                    } else {
+                        auto sit = bit_sinks.find(k);
+                        if (sit != bit_sinks.end()) {
+                            // Cap fanout expansion per net so a high-fanout clock/reset doesn't flood the cone.
+                            size_t added = 0;
+                            for (uint32_t sc : sit->second) {
+                                if (added >= 8 || selected.size() >= kMaxConeCells) break;
+                                if (selected.insert(sc).second) {
+                                    next_f.push_back(sc);
+                                    added++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        frontier = std::move(next_f);
+    }
+
+    // Build subgraph edges among selected cells.
+    std::vector<uint32_t> sel_vec(selected.begin(), selected.end());
+    std::sort(sel_vec.begin(), sel_vec.end());
+    std::unordered_map<uint32_t, int> cell_to_node;
+    for (size_t i = 0; i < sel_vec.size(); ++i) cell_to_node[sel_vec[i]] = static_cast<int>(i);
+
+    struct SubEdge {
+        int src;
+        int dst;
+        std::string net;
+        bool on_path;
+    };
+    std::vector<SubEdge> edges;
+    std::set<std::pair<int, int>> edge_seen;
+    std::vector<std::vector<int>> adj(sel_vec.size());
+    std::vector<std::vector<int>> radj(sel_vec.size());
+    std::vector<int> indeg(sel_vec.size(), 0);
+
+    for (size_t i = 0; i < sel_vec.size(); ++i) {
+        uint32_t ci = sel_vec[i];
+        const auto& c = mod->cells[ci];
+        for (const auto& [pname, sig] : c.ports) {
+            if (!is_cell_output_port(c, pname, ctx_.library)) continue;
+            for (const auto& b : sig.to_bits()) {
+                if (b.is_const()) continue;
+                uint64_t k = bit_key(*b.wire, b.offset);
+                auto sit = bit_sinks.find(k);
+                if (sit == bit_sinks.end()) continue;
+                for (uint32_t sc : sit->second) {
+                    auto nit = cell_to_node.find(sc);
+                    if (nit == cell_to_node.end() || nit->second == static_cast<int>(i)) continue;
+                    int u = static_cast<int>(i);
+                    int v = nit->second;
+                    if (!edge_seen.insert({u, v}).second) continue;
+                    // Avoid creating back-edges into sequential launch/capture flops that break DAG layering.
+                    bool onp = on_path_cells.count(ci) && on_path_cells.count(sc);
+                    std::string net_nm = (*b.wire < mod->wires.size()) ? mod->wires[*b.wire].name : "";
+                    edges.push_back({u, v, net_nm, onp});
+                    if (classify_cell(mod->cells[sc], ctx_.library) != 1 || onp) {
+                        adj[u].push_back(v);
+                        radj[v].push_back(u);
+                        indeg[v]++;
+                    }
+                }
+            }
+        }
+    }
+
+    // Left-to-right Sugiyama topological layering (Kahn's longest-path rank).
+    std::vector<int> level(sel_vec.size(), 0);
+    std::queue<int> q;
+    for (size_t i = 0; i < sel_vec.size(); ++i) {
+        if (indeg[i] == 0) q.push(static_cast<int>(i));
+    }
+    std::vector<int> visited_cnt(sel_vec.size(), 0);
+    while (!q.empty()) {
+        int u = q.front();
+        q.pop();
+        for (int v : adj[u]) {
+            level[v] = std::max(level[v], level[u] + 1);
+            if (--indeg[v] == 0) q.push(v);
+        }
+    }
+
+    // Group nodes by level and run 2 barycenter passes to minimize wire crossings.
+    int max_lvl = 0;
+    for (int l : level) max_lvl = std::max(max_lvl, l);
+    std::vector<std::vector<int>> layers(static_cast<size_t>(max_lvl) + 1);
+    for (size_t i = 0; i < sel_vec.size(); ++i) {
+        layers[static_cast<size_t>(level[i])].push_back(static_cast<int>(i));
+    }
+    // Put on-path nodes vertically centered and sort neighbors by predecessor barycenter.
+    std::vector<double> order_pos(sel_vec.size(), 0.0);
+    auto update_pos = [&]() {
+        for (const auto& ly : layers) {
+            for (size_t r = 0; r < ly.size(); ++r) order_pos[ly[r]] = static_cast<double>(r);
+        }
+    };
+    update_pos();
+    for (int iter = 0; iter < 2; ++iter) {
+        for (size_t l = 1; l < layers.size(); ++l) {
+            std::sort(layers[l].begin(), layers[l].end(), [&](int a, int b) {
+                auto bary = [&](int u) {
+                    if (radj[u].empty()) return order_pos[u];
+                    double s = 0.0;
+                    for (int p : radj[u]) s += order_pos[p];
+                    return s / static_cast<double>(radj[u].size());
+                };
+                return bary(a) < bary(b);
+            });
+            update_pos();
+        }
+    }
+
+    // Assign pixel coordinates in schematic world space.
+    const float col_pitch = 230.0f;
+    const float row_pitch = 88.0f;
+    const float box_w = 152.0f;
+    const float box_h = 46.0f;
+    std::vector<float> nx(sel_vec.size(), 0.0f), ny(sel_vec.size(), 0.0f);
+    for (size_t l = 0; l < layers.size(); ++l) {
+        const auto& ly = layers[l];
+        float total_h = static_cast<float>(ly.size()) * row_pitch;
+        float y0 = -total_h * 0.5f;
+        for (size_t r = 0; r < ly.size(); ++r) {
+            int u = ly[r];
+            nx[u] = static_cast<float>(l) * col_pitch;
+            ny[u] = y0 + static_cast<float>(r) * row_pitch;
+        }
+    }
+
+    std::ostringstream oss;
+    oss << "{\"title\":\"" << json_escape(title) << "\",\"nodes\":[";
+    for (size_t i = 0; i < sel_vec.size(); ++i) {
+        uint32_t ci = sel_vec[i];
+        const auto& c = mod->cells[ci];
+        uint8_t cat = classify_cell(c, ctx_.library);
+        double slack = (rep && ci < rep->cell_slack.size()) ? rep->cell_slack[ci] : 0.0;
+        double arr   = (rep && ci < rep->cell_arrival.size()) ? rep->cell_arrival[ci] : 0.0;
+        double dly   = (rep && ci < rep->cell_delay.size()) ? rep->cell_delay[ci] : 0.0;
+        double slew  = (rep && ci < rep->cell_slew.size()) ? rep->cell_slew[ci] : 0.0;
+        double load  = (rep && ci < rep->cell_load.size()) ? rep->cell_load[ci] : 0.0;
+        if (!std::isfinite(slack) || std::abs(slack) > 1e5) slack = 999.0;
+        if (i > 0) oss << ",";
+        oss << "{\"id\":" << i
+            << ",\"cell_id\":" << ci
+            << ",\"name\":\"" << json_escape(c.name) << "\""
+            << ",\"type\":\"" << json_escape(c.type_name.empty() ? std::string(ir::cell_kind_name(c.kind)) : c.type_name) << "\""
+            << ",\"cat\":" << static_cast<int>(cat)
+            << ",\"vt\":\"" << cell_vt_class(c.type_name) << "\""
+            << ",\"x\":" << json_num(nx[i])
+            << ",\"y\":" << json_num(ny[i])
+            << ",\"w\":" << json_num(cat == 2 ? box_w * 1.25 : box_w)
+            << ",\"h\":" << json_num(cat == 2 ? box_h * 1.35 : box_h)
+            << ",\"level\":" << level[i]
+            << ",\"slack\":" << json_num(slack)
+            << ",\"arrival\":" << json_num(arr)
+            << ",\"delay\":" << json_num(dly)
+            << ",\"slew\":" << json_num(slew)
+            << ",\"load\":" << json_num(load)
+            << ",\"on_path\":" << (on_path_cells.count(ci) ? "true" : "false")
+            << "}";
+    }
+    oss << "],\"edges\":[";
+    for (size_t e = 0; e < edges.size(); ++e) {
+        if (e > 0) oss << ",";
+        oss << "{\"src\":" << edges[e].src
+            << ",\"dst\":" << edges[e].dst
+            << ",\"net\":\"" << json_escape(edges[e].net) << "\""
+            << ",\"on_path\":" << (edges[e].on_path ? "true" : "false") << "}";
+    }
+    oss << "]}";
+    return oss.str();
+}
+
+std::string GuiServer::build_overview_meta_json() {
+    std::lock_guard<std::mutex> lk(mu_);
+    rebuild_overview_locked();
+    std::ostringstream oss;
+    oss << "{\"cell_count\":" << overview_cells_.size()
+        << ",\"min_slack\":" << json_num(overview_min_slack_)
+        << ",\"max_slack\":" << json_num(overview_max_slack_)
+        << ",\"groups\":[";
+    for (size_t i = 0; i < overview_groups_.size(); ++i) {
+        const auto& g = overview_groups_[i];
+        if (i > 0) oss << ",";
+        oss << "{\"id\":" << i
+            << ",\"name\":\"" << json_escape(g.name) << "\""
+            << ",\"x\":" << json_num(g.x)
+            << ",\"y\":" << json_num(g.y)
+            << ",\"w\":" << json_num(g.w)
+            << ",\"h\":" << json_num(g.h)
+            << ",\"cells\":" << g.cell_count
+            << ",\"area\":" << json_num(g.area) << "}";
+    }
+    oss << "]}";
+    return oss.str();
+}
+
+std::vector<uint8_t> GuiServer::build_overview_binary(const std::string& color_mode) {
+    std::lock_guard<std::mutex> lk(mu_);
+    rebuild_overview_locked();
+    // 5 floats per cell: [x, y, w, h, color_scalar] -> direct WebGL2 instanced VBO upload!
+    const size_t n = overview_cells_.size();
+    std::vector<uint8_t> buf(n * 5 * sizeof(float));
+    float* out = reinterpret_cast<float*>(buf.data());
+    const float g_denom = std::max(1.0f, static_cast<float>(overview_groups_.size()));
+    for (size_t i = 0; i < n; ++i) {
+        const auto& oc = overview_cells_[i];
+        out[i * 5 + 0] = oc.x;
+        out[i * 5 + 1] = oc.y;
+        out[i * 5 + 2] = oc.w;
+        out[i * 5 + 3] = oc.h;
+        if (color_mode == "type") {
+            out[i * 5 + 4] = static_cast<float>(oc.category) / 2.0f;
+        } else if (color_mode == "hier") {
+            out[i * 5 + 4] = static_cast<float>(oc.group_id) / g_denom;
+        } else {
+            out[i * 5 + 4] = oc.slack_norm;
+        }
+    }
+    return buf;
+}
+
+std::string GuiServer::build_pick_json(float x, float y) {
+    std::lock_guard<std::mutex> lk(mu_);
+    rebuild_overview_locked();
+    const ir::Module* mod = ctx_.top_module;
+    const sta::StaReport* rep = ctx_.sta_report;
+    if (!mod || overview_cells_.empty()) return "{\"found\":false}";
+
+    // Find closest cell enclosing (x, y).
+    int best = -1;
+    float best_d2 = std::numeric_limits<float>::infinity();
+    for (size_t i = 0; i < overview_cells_.size(); ++i) {
+        const auto& oc = overview_cells_[i];
+        if (x >= oc.x && x <= oc.x + oc.w && y >= oc.y && y <= oc.y + oc.h) {
+            best = static_cast<int>(i);
+            break;
+        }
+        float cx = oc.x + oc.w * 0.5f;
+        float cy = oc.y + oc.h * 0.5f;
+        float d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+        if (d2 < best_d2) { best_d2 = d2; best = static_cast<int>(i); }
+    }
+    if (best < 0) return "{\"found\":false}";
+
+    const auto& oc = overview_cells_[static_cast<size_t>(best)];
+    const auto& c = mod->cells[oc.cell_id];
+    double slack = (rep && oc.cell_id < rep->cell_slack.size()) ? rep->cell_slack[oc.cell_id] : 0.0;
+    double arr   = (rep && oc.cell_id < rep->cell_arrival.size()) ? rep->cell_arrival[oc.cell_id] : 0.0;
+    double dly   = (rep && oc.cell_id < rep->cell_delay.size()) ? rep->cell_delay[oc.cell_id] : 0.0;
+    std::ostringstream oss;
+    oss << "{\"found\":true,\"cell_id\":" << oc.cell_id
+        << ",\"name\":\"" << json_escape(c.name) << "\""
+        << ",\"type\":\"" << json_escape(c.type_name) << "\""
+        << ",\"group\":\"" << json_escape(overview_groups_[oc.group_id].name) << "\""
+        << ",\"slack\":" << json_num(std::isfinite(slack) && std::abs(slack) < 1e5 ? slack : 999.0)
+        << ",\"arrival\":" << json_num(arr)
+        << ",\"delay\":" << json_num(dly) << "}";
+    return oss.str();
+}
+
+std::string GuiServer::build_search_json(const std::string& query, uint32_t limit) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const ir::Module* mod = ctx_.top_module;
+    const sta::StaReport* rep = ctx_.sta_report;
+    std::ostringstream oss;
+    oss << "{\"results\":[";
+    if (mod && !query.empty()) {
+        std::string ql = query;
+        std::transform(ql.begin(), ql.end(), ql.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        uint32_t found = 0;
+        for (uint32_t ci = 0; ci < mod->cells.size() && found < limit; ++ci) {
+            const auto& c = mod->cells[ci];
+            std::string nl = c.name;
+            std::transform(nl.begin(), nl.end(), nl.begin(), [](unsigned char ch) {
+                return static_cast<char>(std::tolower(ch));
+            });
+            std::string tl = c.type_name;
+            std::transform(tl.begin(), tl.end(), tl.begin(), [](unsigned char ch) {
+                return static_cast<char>(std::tolower(ch));
+            });
+            if (nl.find(ql) != std::string::npos || tl.find(ql) != std::string::npos) {
+                if (found > 0) oss << ",";
+                double slack = (rep && ci < rep->cell_slack.size()) ? rep->cell_slack[ci] : 0.0;
+                oss << "{\"cell_id\":" << ci
+                    << ",\"name\":\"" << json_escape(c.name) << "\""
+                    << ",\"type\":\"" << json_escape(c.type_name) << "\""
+                    << ",\"slack\":" << json_num(std::isfinite(slack) && std::abs(slack) < 1e5 ? slack : 999.0) << "}";
+                found++;
+            }
+        }
+    }
+    oss << "]}";
+    return oss.str();
+}
+
+} // namespace neo::gui

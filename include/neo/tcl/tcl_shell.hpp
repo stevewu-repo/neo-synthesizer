@@ -16,6 +16,7 @@
 #pragma once
 
 #include "neo/formal/guidance.hpp"
+#include "neo/gui/gui_server.hpp"
 #include "neo/ir/design.hpp"
 #include "neo/sta/sdc.hpp"
 #include "neo/sta/sta.hpp"
@@ -69,6 +70,7 @@ public:
     ir::Design& design() { return design_; }
     const std::optional<tech::LibertyLibrary>& library() const { return lib_; }
     const std::optional<sta::StaReport>& last_sta_report() const { return last_sta_; }
+    const gui::GuiServer* gui_server() const { return gui_server_.get(); }
     bool exit_requested() const { return exit_requested_; }
 
     /// Public for internal C-callback dispatch.
@@ -117,6 +119,7 @@ private:
     std::optional<tech::LibertyLibrary> lib_;
     sta::TimingConstraints constraints_;
     std::optional<sta::StaReport> last_sta_;
+    std::unique_ptr<gui::GuiServer> gui_server_;
 };
 
 } // namespace neo::tcl

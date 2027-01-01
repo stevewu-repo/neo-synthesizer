@@ -32,11 +32,14 @@
 #include <tcl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <thread>
 #include <unordered_set>
 
 namespace neo::tcl {
@@ -46,6 +49,8 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* kExitSentinel = "__NEO_TCL_EXIT__";
+std::atomic<bool> g_gui_sigint{false};
+void gui_sigint_handler(int) { g_gui_sigint.store(true); }
 
 struct CmdCtx {
     TclShell* shell = nullptr;
@@ -155,6 +160,7 @@ void TclShell::register_commands() {
         "report_area", "report_timing", "report_qor", "report_units",
         "report_clocks", "report_constraints", "report_constraint", "report_power",
         "write", "write_file", "write_verilog", "write_svf", "write_sdc",
+        "start_gui", "stop_gui",
         // Lifecycle
         "exit", "quit",
     };
@@ -1708,6 +1714,68 @@ int TclShell::dispatch_command(const std::string& cmd,
             backend::VerilogWriterOptions wopts;
             backend::write_verilog(ofs, design_, wopts);
             os << "Writing verilog file '" << out_file << "'.\n";
+        }
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "start_gui") {
+        uint16_t port = 0;
+        bool open_browser = true;
+        bool wait_mode = false;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if ((args[i] == "-port" || args[i] == "-p") && i + 1 < args.size()) {
+                int v = 0;
+                if (!parse_int(args[++i], v) || v < 0 || v > 65535) {
+                    return fail("invalid -port value");
+                }
+                port = static_cast<uint16_t>(v);
+            } else if (args[i] == "-no_browser" || args[i] == "-headless") {
+                open_browser = false;
+            } else if (args[i] == "-wait") {
+                wait_mode = true;
+            }
+        }
+        if (has_design_ && design_.top() && lib_.has_value() && !last_sta_.has_value()) {
+            std::string sta_err;
+            (void)ensure_sta_report(sta_err);
+        }
+        gui::GuiContext gctx;
+        gctx.top_module  = has_design_ ? design_.top() : nullptr;
+        gctx.library     = lib_.has_value() ? &(*lib_) : nullptr;
+        gctx.sta_report  = last_sta_.has_value() ? &(*last_sta_) : nullptr;
+        gctx.design_name = gctx.top_module ? gctx.top_module->name : top_module_;
+
+        if (!gui_server_) gui_server_ = std::make_unique<gui::GuiServer>();
+        std::string gerr;
+        if (gui_server_->is_running() && (port == 0 || port == gui_server_->port())) {
+            gui_server_->update_context(gctx);
+        } else if (!gui_server_->start(gctx, port, &gerr)) {
+            return fail("start_gui failed: " + gerr);
+        }
+        const std::string gui_url = gui_server_->url();
+        os << "[GUI] Neo WebGL2 GUI listening at " << gui_url << "\n";
+        if (open_browser) {
+            gui::GuiServer::open_in_browser(gui_url);
+        }
+        if (wait_mode) {
+            os << "[GUI] Serving in -wait mode. Press Ctrl-C to exit.\n" << std::flush;
+            g_gui_sigint.store(false);
+            auto prev = std::signal(SIGINT, gui_sigint_handler);
+            while (gui_server_->is_running() && !g_gui_sigint.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            std::signal(SIGINT, prev);
+            gui_server_->stop();
+        }
+        tcl_res = gui_url;
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
+    if (cmd == "stop_gui") {
+        if (gui_server_ && gui_server_->is_running()) {
+            gui_server_->stop();
+            os << "[GUI] Stopped Neo GUI server.\n";
         }
         tcl_res = "1";
         return flush_redir() ? TCL_OK : TCL_ERROR;

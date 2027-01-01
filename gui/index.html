@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Neo Synthesizer — WebGL2 Schematic &amp; Timing Explorer</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --panel: #111827;
+    --panel2: #161f32;
+    --border: #243047;
+    --text: #e5edf8;
+    --muted: #8ea1bd;
+    --accent: #38bdf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; font-size: 13px; }
+  #app { display: grid; grid-template-rows: 48px 1fr; grid-template-columns: 290px 1fr 330px; height: 100vh; width: 100vw; }
+
+  /* Top Header */
+  header {
+    grid-column: 1 / 4; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 14px; padding: 0 14px; overflow-x: auto; white-space: nowrap;
+  }
+  .brand { font-weight: 800; font-size: 14px; letter-spacing: 0.6px; color: var(--accent); display: flex; align-items: center; gap: 7px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .metrics { display: flex; align-items: center; gap: 10px; }
+  .metric { background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; display: flex; gap: 6px; align-items: baseline; }
+  .metric .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; }
+  .metric .v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 12px; }
+  .ok { color: var(--green); }
+  .viol { color: var(--red); }
+  .warn { color: var(--amber); }
+  .spacer { flex: 1; }
+  .btn-group { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.12s;
+  }
+  button:hover { background: #1f2b44; }
+  .btn-group button { border: none; border-right: 1px solid var(--border); border-radius: 0; }
+  .btn-group button:last-child { border-right: none; }
+  button.active { background: #1d4ed8; color: #fff; }
+  select {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    padding: 4px 8px; font-size: 12px; font-weight: 600;
+  }
+  .fps-tag { font-family: ui-monospace, monospace; font-size: 11px; color: var(--green); padding: 2px 7px; border: 1px solid #164e3f; background: #07261f; border-radius: 5px; }
+
+  /* Sidebars */
+  aside {
+    background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  #rightPanel { border-right: none; border-left: 1px solid var(--border); }
+  .sec-title {
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px;
+    color: var(--muted); padding: 9px 12px 6px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .search-wrap { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .search-wrap input {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 9px; font-size: 12px; outline: none;
+  }
+  .search-wrap input:focus { border-color: var(--accent); }
+  .scroll { overflow-y: auto; flex: 1; }
+  .path-item, .search-item {
+    padding: 7px 11px; border-bottom: 1px solid #192235; cursor: pointer; transition: background 0.1s;
+  }
+  .path-item:hover, .search-item:hover { background: #1a2640; }
+  .path-item.selected { background: #1e3a5f; border-left: 3px solid var(--accent); padding-left: 8px; }
+  .path-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .path-ep { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 185px; }
+  .path-sub { font-family: ui-monospace, monospace; font-size: 10.5px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+  .badge.ok { background: #064e3b; color: #6ee7b7; }
+  .badge.viol { background: #7f1d1d; color: #fca5a5; }
+
+  #histCanvas { width: 100%; height: 118px; display: block; background: #0d1423; border-bottom: 1px solid var(--border); }
+
+  /* Center GPU Canvas */
+  main { position: relative; overflow: hidden; background: #070b13; }
+  #glCanvas, #hudCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #hudCanvas { pointer-events: none; }
+  #viewBanner {
+    position: absolute; top: 10px; left: 12px; background: rgba(15, 23, 42, 0.88);
+    border: 1px solid var(--border); border-radius: 7px; padding: 6px 11px; font-size: 12px;
+    pointer-events: none; max-width: 72%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #legend {
+    position: absolute; bottom: 12px; left: 12px; background: rgba(15, 23, 42, 0.90);
+    border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 11px;
+    display: flex; align-items: center; gap: 10px; pointer-events: none;
+  }
+  .swatch { width: 11px; height: 11px; border-radius: 2px; display: inline-block; margin-right: 4px; vertical-align: middle; }
+  #tooltip {
+    position: absolute; display: none; pointer-events: none; z-index: 20;
+    background: rgba(10, 15, 28, 0.96); border: 1px solid #38bdf8; border-radius: 7px;
+    padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.45;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); max-width: 360px; word-break: break-all;
+  }
+
+  /* Right Inspector Tables */
+  .stage-table { width: 100%; border-collapse: collapse; font-family: ui-monospace, monospace; font-size: 11px; }
+  .stage-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 5px 6px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); }
+  .stage-table td { padding: 4px 6px; border-bottom: 1px solid #182133; }
+  .stage-table tr:hover { background: #1a2640; cursor: pointer; }
+  .hier-row { padding: 5px 10px; border-bottom: 1px solid #182133; }
+  .hier-bar-bg { height: 5px; background: #1e293b; border-radius: 3px; margin-top: 3px; overflow: hidden; }
+  .hier-bar { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
+  .inspector-card { padding: 10px 12px; border-bottom: 1px solid var(--border); font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.5; }
+  .hint { color: var(--muted); font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand"><span class="dot"></span>NEO GUI <span id="designName" style="color:#fff;font-weight:700;">—</span></div>
+    <div class="metrics">
+      <div class="metric"><span class="k">WNS</span><span class="v" id="mWns">—</span></div>
+      <div class="metric"><span class="k">TNS</span><span class="v" id="mTns">—</span></div>
+      <div class="metric"><span class="k">Viol</span><span class="v" id="mViol">—</span></div>
+      <div class="metric"><span class="k">Cells</span><span class="v" id="mCells">—</span></div>
+      <div class="metric"><span class="k">Area</span><span class="v" id="mArea">—</span></div>
+      <div class="metric"><span class="k">Period</span><span class="v" id="mPeriod">—</span></div>
+    </div>
+    <div class="spacer"></div>
+    <div class="btn-group">
+      <button id="btnSchematic" class="active">Schematic Cone</button>
+      <button id="btnOverview">Full-Chip GPU Map</button>
+    </div>
+    <select id="colorSelect" title="GPU Color Mode">
+      <option value="slack">Color: Slack Heatmap</option>
+      <option value="type">Color: Cell Type</option>
+      <option value="hier">Color: Hierarchy / Vt</option>
+    </select>
+    <select id="depthSelect" title="Cone Expansion Depth">
+      <option value="1">Depth: 1</option>
+      <option value="2" selected>Depth: 2</option>
+      <option value="3">Depth: 3</option>
+    </select>
+    <button id="btnFit">Fit View</button>
+    <span class="fps-tag" id="gpuTag">WebGL2</span>
+  </header>
+
+  <aside id="leftPanel">
+    <div class="search-wrap">
+      <input id="searchInput" type="text" placeholder="Search cell or gate type (e.g. cmac, FA_X1)..."/>
+    </div>
+    <div id="searchResults" class="scroll" style="display:none; max-height:42%;"></div>
+    <div class="sec-title"><span>Endpoint Slack Histogram</span><span id="histMeta" class="hint"></span></div>
+    <canvas id="histCanvas"></canvas>
+    <div class="sec-title"><span>Critical Timing Paths</span><span id="pathCount" class="hint"></span></div>
+    <div id="pathList" class="scroll"></div>
+  </aside>
+
+  <main id="viewport">
+    <canvas id="glCanvas"></canvas>
+    <canvas id="hudCanvas"></canvas>
+    <div id="viewBanner">Loading design...</div>
+    <div id="legend"></div>
+    <div id="tooltip"></div>
+  </main>
+
+  <aside id="rightPanel">
+    <div class="sec-title"><span id="inspTitle">Path Stages &amp; Cell Inspector</span></div>
+    <div id="cellInspector" class="inspector-card" style="display:none;"></div>
+    <div id="stageWrap" class="scroll" style="flex: 1.3;">
+      <table class="stage-table">
+        <thead><tr><th>Cell / Type</th><th>Dly</th><th>Arr</th><th>Slew</th></tr></thead>
+        <tbody id="stageBody"></tbody>
+      </table>
+    </div>
+    <div class="sec-title"><span>Hierarchy Area Breakdown</span><span id="libName" class="hint"></span></div>
+    <div id="hierList" class="scroll" style="flex: 0.9;"></div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const glCanvas = document.getElementById('glCanvas');
+  const hudCanvas = document.getElementById('hudCanvas');
+  const gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+  const hud = hudCanvas.getContext('2d');
+  if (!gl) {
+    document.getElementById('viewBanner').textContent = 'WebGL2 is required for GPU rendering.';
+    return;
+  }
+
+  // ---- WebGL2 Shader 1: Instanced Rectangles (up to 300k+ gates in 1 draw call) ----
+  const rectVS = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec2 aCorner;      // unit quad [0..1]x[0..1]
+    layout(location=1) in vec4 aRect;        // x, y, w, h in world space
+    layout(location=2) in float aColorVal;   // scalar [0..1] or encoded mode value
+    uniform vec2 uPan;
+    uniform vec2 uScale;
+    uniform vec2 uViewport;
+    uniform int  uColorMode;                 // 0=slack, 1=type, 2=hier
+    out vec3 vColor;
+    out vec2 vUV;
+
+    vec3 hsl2rgb(float h, float s, float l) {
+      vec3 rgb = clamp(abs(mod(h*6.0 + vec3(0.0,4.0,2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+      return l + s * (rgb - 0.5) * (1.0 - abs(2.0*l - 1.0));
+    }
+
+    vec3 mapColor(float t, int mode) {
+      if (mode == 1) {
+        if (t < 0.25) return vec3(0.14, 0.52, 0.85);      // comb: blue
+        if (t < 0.75) return vec3(0.58, 0.36, 0.92);      // seq: violet
+        return vec3(0.95, 0.62, 0.08);                    // macro: amber
+      } else if (mode == 2) {
+        return hsl2rgb(fract(t * 1.6180339 + 0.12), 0.68, 0.52);
+      } else {
+        // Slack heatmap: 0.0=crimson, 0.45=amber/0ns, 0.75=emerald, 1.0=cyan
+        if (t < 0.45) {
+          float k = clamp(t / 0.45, 0.0, 1.0);
+          return mix(vec3(0.94, 0.20, 0.22), vec3(0.96, 0.62, 0.07), k);
+        } else if (t < 0.75) {
+          float k = clamp((t - 0.45) / 0.30, 0.0, 1.0);
+          return mix(vec3(0.96, 0.62, 0.07), vec3(0.08, 0.72, 0.50), k);
+        } else {
+          float k = clamp((t - 0.75) / 0.25, 0.0, 1.0);
+          return mix(vec3(0.08, 0.72, 0.50), vec3(0.14, 0.55, 0.78), k);
+        }
+      }
+    }
+
+    void main() {
+      vec2 world = aRect.xy + aCorner * aRect.zw;
+      vec2 screen = (world - uPan) * uScale + uViewport * 0.5;
+      vec2 ndc = (screen / uViewport) * 2.0 - 1.0;
+      ndc.y = -ndc.y;
+      gl_Position = vec4(ndc, 0.0, 1.0);
+      vColor = mapColor(aColorVal, uColorMode);
+      vUV = aCorner;
+    }
+  `;
+  const rectFS = `#version 300 es
+    precision highp float;
+    in vec3 vColor;
+    in vec2 vUV;
+    uniform float uBorder;
+    out vec4 outColor;
+    void main() {
+      float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
+      vec3 col = vColor;
+      if (uBorder > 0.0 && edge < uBorder) {
+        col = mix(col, vec3(0.92, 0.96, 1.0), 0.45);
+      }
+      outColor = vec4(col, 1.0);
+    }
+  `;
+
+  // ---- WebGL2 Shader 2: Wire Lines ----
+  const lineVS = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec2 aPos;
+    layout(location=1) in vec3 aCol;
+    uniform vec2 uPan;
+    uniform vec2 uScale;
+    uniform vec2 uViewport;
+    out vec3 vCol;
+    void main() {
+      vec2 screen = (aPos - uPan) * uScale + uViewport * 0.5;
+      vec2 ndc = (screen / uViewport) * 2.0 - 1.0;
+      ndc.y = -ndc.y;
+      gl_Position = vec4(ndc, 0.0, 1.0);
+      vCol = aCol;
+    }
+  `;
+  const lineFS = `#version 300 es
+    precision highp float;
+    in vec3 vCol;
+    out vec4 outColor;
+    void main() { outColor = vec4(vCol, 1.0); }
+  `;
+
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(sh));
+    }
+    return sh;
+  }
+  function createProgram(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return p;
+  }
+
+  const rectProg = createProgram(rectVS, rectFS);
+  const lineProg = createProgram(lineVS, lineFS);
+
+  // Unit quad VAO + instanced VBO
+  const rectVAO = gl.createVertexArray();
+  gl.bindVertexArray(rectVAO);
+  const quadVBO = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadVBO);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0, 1,0, 0,1, 0,1, 1,0, 1,1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  const instVBO = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, instVBO);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 20, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 20, 16);
+  gl.vertexAttribDivisor(2, 1);
+  gl.bindVertexArray(null);
+
+  // Wire lines VAO
+  const lineVAO = gl.createVertexArray();
+  gl.bindVertexArray(lineVAO);
+  const lineVBO = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, lineVBO);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
+  gl.bindVertexArray(null);
+
+  // ---- Application State ----
+  const state = {
+    mode: 'schematic',      // 'schematic' | 'overview'
+    colorMode: 'slack',     // 'slack' | 'type' | 'hier'
+    depth: 2,
+    summary: null,
+    paths: [],
+    selectedPath: 0,
+    cone: { title: '', nodes: [], edges: [] },
+    overviewMeta: null,
+    overviewCount: 0,
+    instCount: 0,
+    lineVertCount: 0,
+    cam: { panX: 0, panY: 0, scaleX: 1, scaleY: 1 },
+    dragging: false,
+    dragMoved: false,
+    lastMouse: { x: 0, y: 0 },
+    hoverNode: null,
+    fpsFrames: 0,
+    fpsLast: performance.now(),
+  };
+
+  function colorModeInt() {
+    return state.colorMode === 'type' ? 1 : (state.colorMode === 'hier' ? 2 : 0);
+  }
+
+  function resizeCanvases() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = glCanvas.clientWidth;
+    const h = glCanvas.clientHeight;
+    glCanvas.width = Math.max(1, Math.floor(w * dpr));
+    glCanvas.height = Math.max(1, Math.floor(h * dpr));
+    hudCanvas.width = glCanvas.width;
+    hudCanvas.height = glCanvas.height;
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  }
+  window.addEventListener('resize', () => { resizeCanvases(); render(); });
+  resizeCanvases();
+
+  function screenToWorld(sx, sy) {
+    const w = glCanvas.clientWidth, h = glCanvas.clientHeight;
+    return {
+      x: (sx - w * 0.5) / state.cam.scaleX + state.cam.panX,
+      y: (sy - h * 0.5) / state.cam.scaleY + state.cam.panY,
+    };
+  }
+  function worldToScreen(wx, wy) {
+    const w = glCanvas.clientWidth, h = glCanvas.clientHeight;
+    return {
+      x: (wx - state.cam.panX) * state.cam.scaleX + w * 0.5,
+      y: (wy - state.cam.panY) * state.cam.scaleY + h * 0.5,
+    };
+  }
+
+  function fitView() {
+    const vw = glCanvas.clientWidth, vh = glCanvas.clientHeight;
+    if (state.mode === 'overview') {
+      const s = Math.min(vw, vh) * 0.94;
+      state.cam = { panX: 0.5, panY: 0.5, scaleX: s, scaleY: s };
+    } else {
+      const nodes = state.cone.nodes;
+      if (!nodes.length) {
+        state.cam = { panX: 0, panY: 0, scaleX: 1, scaleY: 1 };
+      } else {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const n of nodes) {
+          minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x + n.w);
+          minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y + n.h);
+        }
+        const bw = Math.max(200, maxX - minX + 120);
+        const bh = Math.max(120, maxY - minY + 120);
+        const s = Math.min(vw / bw, vh / bh, 1.45);
+        state.cam = { panX: (minX + maxX) * 0.5, panY: (minY + maxY) * 0.5, scaleX: s, scaleY: s };
+      }
+    }
+    render();
+  }
+
+  function uploadSchematicToGPU() {
+    const nodes = state.cone.nodes;
+    const edges = state.cone.edges;
+    const instData = new Float32Array(nodes.length * 5);
+    const minS = state.summary ? Math.min(-0.05, state.summary.min_slack_ns) : -0.1;
+    const maxS = Math.max(0.25, state.summary ? state.summary.clock_period_ns * 0.5 : 1.0);
+
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      instData[i * 5 + 0] = n.x;
+      instData[i * 5 + 1] = n.y;
+      instData[i * 5 + 2] = n.w;
+      instData[i * 5 + 3] = n.h;
+      let colVal = 0.7;
+      if (state.colorMode === 'type') {
+        colVal = n.cat / 2.0;
+      } else if (state.colorMode === 'hier') {
+        colVal = n.vt === 'ULVT' ? 0.05 : (n.vt === 'LVT' ? 0.25 : (n.vt === 'HVT' ? 0.75 : 0.5));
+      } else {
+        if (n.slack > 500) colVal = 0.85;
+        else if (n.slack < 0) colVal = Math.max(0, 0.45 * (1 + n.slack / Math.max(0.05, -minS)));
+        else colVal = Math.min(1, 0.45 + 0.55 * (n.slack / maxS));
+      }
+      instData[i * 5 + 4] = colVal;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, instVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, instData, gl.DYNAMIC_DRAW);
+    state.instCount = nodes.length;
+
+    // Build orthogonal 3-segment Manhattan wires: (x1,y1) -> (midX,y1) -> (midX,y2) -> (x2,y2)
+    const lineFloats = [];
+    const pushSeg = (x1, y1, x2, y2, r, g, b) => {
+      lineFloats.push(x1, y1, r, g, b, x2, y2, r, g, b);
+    };
+    // Draw non-critical edges first, then critical-path edges on top
+    const ordered = [...edges].sort((a, b) => (a.on_path ? 1 : 0) - (b.on_path ? 1 : 0));
+    for (const e of ordered) {
+      const u = nodes[e.src], v = nodes[e.dst];
+      if (!u || !v) continue;
+      const x1 = u.x + u.w, y1 = u.y + u.h * 0.5;
+      const x2 = v.x,       y2 = v.y + v.h * 0.5;
+      const midX = (x1 + x2) * 0.5;
+      const r = e.on_path ? 0.98 : 0.28;
+      const g = e.on_path ? 0.36 : 0.42;
+      const b = e.on_path ? 0.22 : 0.58;
+      pushSeg(x1, y1, midX, y1, r, g, b);
+      pushSeg(midX, y1, midX, y2, r, g, b);
+      pushSeg(midX, y2, x2, y2, r, g, b);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineFloats), gl.DYNAMIC_DRAW);
+    state.lineVertCount = lineFloats.length / 5;
+  }
+
+  function updateLegend() {
+    const leg = document.getElementById('legend');
+    if (state.colorMode === 'type') {
+      leg.innerHTML =
+        '<span><i class="swatch" style="background:#2485d9"></i>Combinational</span>' +
+        '<span><i class="swatch" style="background:#945ceb"></i>Sequential / ICG</span>' +
+        '<span><i class="swatch" style="background:#f29e14"></i>SRAM / Macro</span>';
+    } else if (state.colorMode === 'hier') {
+      leg.innerHTML = state.mode === 'overview'
+        ? '<span><i class="swatch" style="background:#38bdf8"></i>Color = Module Hierarchy Region (click any cell to open its cone)</span>'
+        : '<span><i class="swatch" style="background:#f43f5e"></i>ULVT</span>' +
+          '<span><i class="swatch" style="background:#f59e0b"></i>LVT</span>' +
+          '<span><i class="swatch" style="background:#10b981"></i>RVT</span>' +
+          '<span><i class="swatch" style="background:#3b82f6"></i>HVT</span>';
+    } else {
+      leg.innerHTML =
+        '<span><i class="swatch" style="background:#ef3338"></i>Violating (&lt;0 ns)</span>' +
+        '<span><i class="swatch" style="background:#f59e0b"></i>Tight (~0 ns)</span>' +
+        '<span><i class="swatch" style="background:#14b880"></i>Met (&gt;0 ns)</span>' +
+        '<span><i class="swatch" style="background:#248cc7"></i>Slack-Rich</span>';
+    }
+  }
+
+  function renderHUD() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = glCanvas.clientWidth, h = glCanvas.clientHeight;
+    hud.setTransform(dpr, 0, 0, dpr, 0, 0);
+    hud.clearRect(0, 0, w, h);
+
+    if (state.mode === 'overview' && state.overviewMeta) {
+      hud.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+      hud.lineWidth = 1;
+      hud.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      for (const g of state.overviewMeta.groups) {
+        const tl = worldToScreen(g.x, g.y);
+        const br = worldToScreen(g.x + g.w, g.y + g.h);
+        const rw = br.x - tl.x, rh = br.y - tl.y;
+        if (br.x < 0 || br.y < 0 || tl.x > w || tl.y > h) continue;
+        hud.strokeRect(tl.x, tl.y, rw, rh);
+        if (rw > 68 && rh > 22) {
+          hud.fillStyle = 'rgba(7, 11, 19, 0.72)';
+          const label = `${g.name} (${g.cells.toLocaleString()})`;
+          const tw = Math.min(rw - 6, hud.measureText(label).width + 8);
+          hud.fillRect(tl.x + 2, tl.y + 2, tw, 16);
+          hud.fillStyle = '#e2e8f0';
+          hud.fillText(label.slice(0, Math.floor((rw - 10) / 6.7)), tl.x + 6, tl.y + 13);
+        }
+      }
+    } else if (state.mode === 'schematic') {
+      const zoom = state.cam.scaleX;
+      if (zoom > 0.25) {
+        for (const n of state.cone.nodes) {
+          const tl = worldToScreen(n.x, n.y);
+          const rw = n.w * zoom, rh = n.h * zoom;
+          if (tl.x + rw < 0 || tl.y + rh < 0 || tl.x > w || tl.y > h) continue;
+          if (n.on_path) {
+            hud.strokeStyle = '#fb923c';
+            hud.lineWidth = 2;
+            hud.strokeRect(tl.x - 1, tl.y - 1, rw + 2, rh + 2);
+          }
+          if (zoom > 0.42) {
+            const fs = Math.min(12, Math.max(9, Math.floor(11 * zoom)));
+            hud.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            hud.fillStyle = '#ffffff';
+            const maxChars = Math.max(6, Math.floor((rw - 10) / (fs * 0.62)));
+            hud.fillText(n.type.slice(0, maxChars), tl.x + 6, tl.y + rh * 0.42);
+            if (zoom > 0.60) {
+              const fs2 = Math.max(8, fs - 2);
+              hud.font = `500 ${fs2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+              hud.fillStyle = 'rgba(241, 245, 249, 0.85)';
+              const shortName = n.name.length > maxChars ? '…' + n.name.slice(-(maxChars - 1)) : n.name;
+              hud.fillText(shortName, tl.x + 6, tl.y + rh * 0.78);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function render() {
+    gl.clearColor(0.027, 0.043, 0.075, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const vw = glCanvas.clientWidth, vh = glCanvas.clientHeight;
+
+    // 1. Draw wires in schematic mode
+    if (state.mode === 'schematic' && state.lineVertCount > 0) {
+      gl.useProgram(lineProg);
+      gl.uniform2f(gl.getUniformLocation(lineProg, 'uPan'), state.cam.panX, state.cam.panY);
+      gl.uniform2f(gl.getUniformLocation(lineProg, 'uScale'), state.cam.scaleX, state.cam.scaleY);
+      gl.uniform2f(gl.getUniformLocation(lineProg, 'uViewport'), vw, vh);
+      gl.bindVertexArray(lineVAO);
+      gl.drawArrays(gl.LINES, 0, state.lineVertCount);
+    }
+
+    // 2. Draw all instanced cells/gates in a single GPU draw call!
+    if (state.instCount > 0) {
+      gl.useProgram(rectProg);
+      gl.uniform2f(gl.getUniformLocation(rectProg, 'uPan'), state.cam.panX, state.cam.panY);
+      gl.uniform2f(gl.getUniformLocation(rectProg, 'uScale'), state.cam.scaleX, state.cam.scaleY);
+      gl.uniform2f(gl.getUniformLocation(rectProg, 'uViewport'), vw, vh);
+      gl.uniform1i(gl.getUniformLocation(rectProg, 'uColorMode'), colorModeInt());
+      gl.uniform1f(gl.getUniformLocation(rectProg, 'uBorder'), state.mode === 'schematic' ? 0.05 : 0.0);
+      gl.bindVertexArray(rectVAO);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, state.instCount);
+    }
+    gl.bindVertexArray(null);
+    renderHUD();
+
+    state.fpsFrames++;
+    const now = performance.now();
+    if (now - state.fpsLast > 600) {
+      const fps = Math.round((state.fpsFrames * 1000) / (now - state.fpsLast));
+      document.getElementById('gpuTag').textContent = `WebGL2 · ${state.instCount.toLocaleString()} quads · ${fps} FPS`;
+      state.fpsFrames = 0;
+      state.fpsLast = now;
+    }
+  }
+
+  function drawHistogram(bins) {
+    const c = document.getElementById('histCanvas');
+    const dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    c.width = w * dpr; c.height = h * dpr;
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!bins || !bins.length) return;
+    const maxCnt = Math.max(1, ...bins.map(b => b.count));
+    const padL = 8, padR = 8, padT = 10, padB = 20;
+    const bw = (w - padL - padR) / bins.length;
+    for (let i = 0; i < bins.length; i++) {
+      const b = bins[i];
+      const bh = (b.count / maxCnt) * (h - padT - padB);
+      const mid = (b.lo + b.hi) * 0.5;
+      ctx.fillStyle = mid < 0 ? '#ef4444' : (mid < 0.05 ? '#f59e0b' : '#10b981');
+      ctx.fillRect(padL + i * bw + 1, h - padB - bh, Math.max(2, bw - 2), bh);
+    }
+    ctx.fillStyle = '#8ea1bd';
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText(bins[0].lo.toFixed(2) + 'ns', padL, h - 5);
+    const lastLbl = bins[bins.length - 1].hi.toFixed(2) + 'ns';
+    ctx.fillText(lastLbl, w - padR - ctx.measureText(lastLbl).width, h - 5);
+  }
+
+  function renderStageTable(pathObj) {
+    const tbody = document.getElementById('stageBody');
+    tbody.innerHTML = '';
+    if (!pathObj) return;
+    for (const st of pathObj.steps) {
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        `<td><div style="color:#e5edf8;font-weight:700">${st.type}</div><div style="color:#8ea1bd;font-size:10px">${st.cell.slice(-26)}</div></td>` +
+        `<td style="color:#38bdf8">${(st.delay_ns * 1000).toFixed(0)}p</td>` +
+        `<td>${st.arrival_ns.toFixed(3)}</td>` +
+        `<td style="color:#a78bfa">${(st.slew_ns * 1000).toFixed(0)}p</td>`;
+      tr.onclick = () => loadCellCone(st.cell);
+      tbody.appendChild(tr);
+    }
+  }
+
+  function showCellInspector(node) {
+    const el = document.getElementById('cellInspector');
+    el.style.display = 'block';
+    const sTxt = node.slack > 500 ? 'N/A' : node.slack.toFixed(4) + ' ns';
+    el.innerHTML =
+      `<div style="color:#38bdf8;font-weight:700">${node.type} <span style="color:#94a3b8">[${node.vt || ''}]</span></div>` +
+      `<div style="color:#e5edf8;word-break:break-all;margin:2px 0">${node.name}</div>` +
+      `<div>Slack: <b class="${node.slack < 0 ? 'viol' : 'ok'}">${sTxt}</b> · Arr: <b>${(node.arrival||0).toFixed(4)} ns</b></div>` +
+      `<div>Delay: <b>${((node.delay||0)*1000).toFixed(1)} ps</b> · Slew: <b>${((node.slew||0)*1000).toFixed(1)} ps</b> · Load: <b>${((node.load||0)*1000).toFixed(1)} fF</b></div>` +
+      `<div style="margin-top:6px"><button id="btnCenterCone">Center Schematic Cone on Cell</button></div>`;
+    document.getElementById('btnCenterCone').onclick = () => loadCellCone(node.name);
+  }
+
+  async function loadPathCone(idx) {
+    state.mode = 'schematic';
+    state.selectedPath = idx;
+    document.getElementById('btnSchematic').classList.add('active');
+    document.getElementById('btnOverview').classList.remove('active');
+    document.querySelectorAll('.path-item').forEach((el, i) => el.classList.toggle('selected', i === idx));
+    if (state.paths[idx]) renderStageTable(state.paths[idx]);
+    const res = await fetch(`/api/cone?path=${idx}&depth=${state.depth}`);
+    state.cone = await res.json();
+    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets  (double-click any gate to pivot)`;
+    uploadSchematicToGPU();
+    updateLegend();
+    fitView();
+  }
+
+  async function loadCellCone(cellName) {
+    state.mode = 'schematic';
+    document.getElementById('btnSchematic').classList.add('active');
+    document.getElementById('btnOverview').classList.remove('active');
+    const res = await fetch(`/api/cone?cell=${encodeURIComponent(cellName)}&depth=${state.depth}`);
+    state.cone = await res.json();
+    document.getElementById('viewBanner').textContent = `${state.cone.title}  ·  ${state.cone.nodes.length} gates, ${state.cone.edges.length} nets`;
+    uploadSchematicToGPU();
+    updateLegend();
+    fitView();
+  }
+
+  async function loadOverview() {
+    state.mode = 'overview';
+    document.getElementById('btnOverview').classList.add('active');
+    document.getElementById('btnSchematic').classList.remove('active');
+    document.getElementById('viewBanner').textContent = 'Streaming full-chip GPU vertex buffer...';
+    const [metaRes, binRes] = await Promise.all([
+      fetch('/api/overview_meta'),
+      fetch(`/api/overview?color=${state.colorMode}`),
+    ]);
+    state.overviewMeta = await metaRes.json();
+    const buf = await binRes.arrayBuffer();
+    const floats = new Float32Array(buf);
+    state.overviewCount = floats.length / 5;
+    gl.bindBuffer(gl.ARRAY_BUFFER, instVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
+    state.instCount = state.overviewCount;
+    state.lineVertCount = 0;
+    document.getElementById('viewBanner').textContent =
+      `Full-Chip GPU Map · ${state.overviewCount.toLocaleString()} cells across ${state.overviewMeta.groups.length} hierarchy blocks (wheel to zoom, click any cell to open cone)`;
+    updateLegend();
+    fitView();
+  }
+
+  // ---- Mouse Interaction (Pan / Cursor-Anchored Zoom / Hover / Click / Double-Click) ----
+  glCanvas.addEventListener('mousedown', (e) => {
+    state.dragging = true;
+    state.dragMoved = false;
+    state.lastMouse = { x: e.offsetX, y: e.offsetY };
+  });
+  window.addEventListener('mouseup', () => { state.dragging = false; });
+  glCanvas.addEventListener('mousemove', (e) => {
+    if (state.dragging) {
+      const dx = e.offsetX - state.lastMouse.x;
+      const dy = e.offsetY - state.lastMouse.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) state.dragMoved = true;
+      state.cam.panX -= dx / state.cam.scaleX;
+      state.cam.panY -= dy / state.cam.scaleY;
+      state.lastMouse = { x: e.offsetX, y: e.offsetY };
+      render();
+      return;
+    }
+    const tip = document.getElementById('tooltip');
+    if (state.mode === 'schematic') {
+      const wpt = screenToWorld(e.offsetX, e.offsetY);
+      let hit = null;
+      for (const n of state.cone.nodes) {
+        if (wpt.x >= n.x && wpt.x <= n.x + n.w && wpt.y >= n.y && wpt.y <= n.y + n.h) { hit = n; break; }
+      }
+      state.hoverNode = hit;
+      if (hit) {
+        const sTxt = hit.slack > 500 ? 'N/A' : hit.slack.toFixed(4) + ' ns';
+        tip.style.display = 'block';
+        tip.style.left = Math.min(glCanvas.clientWidth - 360, e.offsetX + 14) + 'px';
+        tip.style.top  = Math.min(glCanvas.clientHeight - 110, e.offsetY + 14) + 'px';
+        tip.innerHTML =
+          `<b style="color:#38bdf8">${hit.type}</b> (${hit.vt})<br/>${hit.name}<br/>` +
+          `Slack: <b>${sTxt}</b> · Arr: ${hit.arrival.toFixed(4)} ns<br/>` +
+          `Dly: ${(hit.delay*1000).toFixed(1)} ps · Slew: ${(hit.slew*1000).toFixed(1)} ps · Load: ${(hit.load*1000).toFixed(1)} fF`;
+      } else {
+        tip.style.display = 'none';
+      }
+    } else {
+      tip.style.display = 'none';
+    }
+  });
+
+  glCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const before = screenToWorld(e.offsetX, e.offsetY);
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    state.cam.scaleX = Math.max(0.05, Math.min(50000, state.cam.scaleX * factor));
+    state.cam.scaleY = Math.max(0.05, Math.min(50000, state.cam.scaleY * factor));
+    const after = screenToWorld(e.offsetX, e.offsetY);
+    state.cam.panX += before.x - after.x;
+    state.cam.panY += before.y - after.y;
+    render();
+  }, { passive: false });
+
+  glCanvas.addEventListener('click', async (e) => {
+    if (state.dragMoved) return;
+    if (state.mode === 'schematic' && state.hoverNode) {
+      showCellInspector(state.hoverNode);
+    } else if (state.mode === 'overview') {
+      const wpt = screenToWorld(e.offsetX, e.offsetY);
+      const res = await fetch(`/api/pick?x=${wpt.x.toFixed(6)}&y=${wpt.y.toFixed(6)}`);
+      const info = await res.json();
+      if (info.found) showCellInspector(info);
+    }
+  });
+
+  glCanvas.addEventListener('dblclick', () => {
+    if (state.mode === 'schematic' && state.hoverNode) {
+      loadCellCone(state.hoverNode.name);
+    }
+  });
+
+  // ---- Controls ----
+  document.getElementById('btnSchematic').onclick = () => loadPathCone(state.selectedPath);
+  document.getElementById('btnOverview').onclick = () => loadOverview();
+  document.getElementById('btnFit').onclick = () => fitView();
+  document.getElementById('colorSelect').onchange = (e) => {
+    state.colorMode = e.target.value;
+    if (state.mode === 'overview') loadOverview();
+    else { uploadSchematicToGPU(); updateLegend(); render(); }
+  };
+  document.getElementById('depthSelect').onchange = (e) => {
+    state.depth = parseInt(e.target.value, 10);
+    if (state.mode === 'schematic') loadPathCone(state.selectedPath);
+  };
+
+  let searchTimer = null;
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    const q = e.target.value.trim();
+    const box = document.getElementById('searchResults');
+    if (!q) { box.style.display = 'none'; return; }
+    searchTimer = setTimeout(async () => {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=35`);
+      const data = await res.json();
+      box.innerHTML = '';
+      box.style.display = 'block';
+      for (const r of data.results) {
+        const div = document.createElement('div');
+        div.className = 'search-item';
+        const s = r.slack > 500 ? '' : ` · ${r.slack.toFixed(3)}ns`;
+        div.innerHTML = `<div class="path-ep">${r.name}</div><div class="path-sub">${r.type}${s}</div>`;
+        div.onclick = () => { box.style.display = 'none'; loadCellCone(r.name); };
+        box.appendChild(div);
+      }
+      if (!data.results.length) box.innerHTML = '<div class="search-item hint">No matching cells</div>';
+    }, 140);
+  });
+
+  // ---- Initial Load ----
+  async function boot() {
+    const [sumRes, pathRes] = await Promise.all([fetch('/api/summary'), fetch('/api/paths?max=30')]);
+    const sum = await sumRes.json();
+    const pdata = await pathRes.json();
+    state.summary = sum;
+    state.paths = pdata.paths || [];
+
+    document.getElementById('designName').textContent = sum.design;
+    document.getElementById('libName').textContent = sum.library;
+    const wnsEl = document.getElementById('mWns');
+    wnsEl.textContent = (sum.min_slack_ns >= 0 ? '+' : '') + sum.min_slack_ns.toFixed(3) + ' ns';
+    wnsEl.className = 'v ' + (sum.min_slack_ns < 0 ? 'viol' : 'ok');
+    const tnsEl = document.getElementById('mTns');
+    tnsEl.textContent = sum.tns_ns.toFixed(2) + ' ns';
+    tnsEl.className = 'v ' + (sum.tns_ns < 0 ? 'viol' : 'ok');
+    document.getElementById('mViol').textContent = `${sum.violating_endpoints}/${sum.total_endpoints}`;
+    document.getElementById('mCells').textContent = sum.total_cells.toLocaleString();
+    document.getElementById('mArea').textContent = Math.round(sum.total_area).toLocaleString() + ' µm²';
+    document.getElementById('mPeriod').textContent = sum.clock_period_ns.toFixed(2) + ' ns';
+    document.getElementById('histMeta').textContent = `${sum.total_endpoints.toLocaleString()} eps`;
+    document.getElementById('pathCount').textContent = `Top ${state.paths.length}`;
+
+    drawHistogram(sum.histogram);
+
+    // Populate timing path list
+    const plist = document.getElementById('pathList');
+    plist.innerHTML = '';
+    for (const p of state.paths) {
+      const div = document.createElement('div');
+      div.className = 'path-item';
+      const cls = p.slack_ns < 0 ? 'viol' : 'ok';
+      div.innerHTML =
+        `<div class="path-row"><span class="path-ep" title="${p.endpoint}">#${p.index+1} ${p.endpoint}</span>` +
+        `<span class="badge ${cls}">${p.slack_ns >= 0 ? '+' : ''}${p.slack_ns.toFixed(3)}</span></div>` +
+        `<div class="path-sub">${p.startpoint} · ${p.levels} lvls · arr ${p.arrival_ns.toFixed(3)}ns</div>`;
+      div.onclick = () => loadPathCone(p.index);
+      plist.appendChild(div);
+    }
+
+    // Populate hierarchy area breakdown
+    const hlist = document.getElementById('hierList');
+    hlist.innerHTML = '';
+    const maxArea = Math.max(1, ...(sum.hierarchy || []).map(h => h.area));
+    for (const h of (sum.hierarchy || [])) {
+      const div = document.createElement('div');
+      div.className = 'hier-row';
+      const pct = Math.min(100, (h.area / maxArea) * 100);
+      div.innerHTML =
+        `<div class="path-row"><span class="path-ep">${h.name}</span><span class="hint">${h.cells.toLocaleString()} · ${Math.round(h.area).toLocaleString()} µm²</span></div>` +
+        `<div class="hier-bar-bg"><div class="hier-bar" style="width:${pct.toFixed(1)}%"></div></div>`;
+      hlist.appendChild(div);
+    }
+
+    if (state.paths.length > 0) await loadPathCone(0);
+    else await loadOverview();
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

@@ -17,6 +17,11 @@
 
 #include "neo/tcl/tcl_shell.hpp"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -203,5 +208,76 @@ NEO_TEST(write_sdc_round_trips_cleanly_through_read_sdc) {
     }
 
     fs::remove(sdc_out);
+}
+
+NEO_TEST(start_gui_serves_summary_paths_cone_and_overview_over_http) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/hier_alu_acc.sv";
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path << "}\n"
+       << "analyze -format sverilog {" << rtl_path << "}\n"
+       << "elaborate alu_acc\n"
+       << "create_clock -name clk -period 1.50 [get_ports clk]\n"
+       << "compile\n"
+       << "start_gui -port 0 -no_browser\n";
+    auto res = sh.eval(sc.str());
+    NEO_EXPECT(res.ok);
+    NEO_EXPECT(sh.gui_server() != nullptr);
+    NEO_EXPECT(sh.gui_server()->is_running());
+    const uint16_t port = sh.gui_server()->port();
+    NEO_EXPECT(port > 0);
+
+    auto http_get = [&](const std::string& path) -> std::string {
+        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return {};
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            ::close(fd);
+            return {};
+        }
+        std::string req = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+        (void)::send(fd, req.data(), req.size(), 0);
+        std::string resp;
+        char buf[4096];
+        ssize_t n = 0;
+        while ((n = ::recv(fd, buf, sizeof(buf), 0)) > 0) {
+            resp.append(buf, static_cast<size_t>(n));
+        }
+        ::close(fd);
+        return resp;
+    };
+
+    const std::string r_html = http_get("/");
+    NEO_EXPECT(r_html.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_html.find("webgl2") != std::string::npos);
+
+    const std::string r_sum = http_get("/api/summary");
+    NEO_EXPECT(r_sum.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_sum.find("\"design\":\"alu_acc\"") != std::string::npos);
+
+    const std::string r_paths = http_get("/api/paths?max=5");
+    NEO_EXPECT(r_paths.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_paths.find("\"steps\"") != std::string::npos);
+
+    const std::string r_cone = http_get("/api/cone?path=0&depth=2");
+    NEO_EXPECT(r_cone.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_cone.find("\"nodes\":[") != std::string::npos);
+
+    const std::string r_ov = http_get("/api/overview?color=slack");
+    NEO_EXPECT(r_ov.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_ov.find("application/octet-stream") != std::string::npos);
+
+    const std::string r_meta = http_get("/api/overview_meta");
+    NEO_EXPECT(r_meta.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_meta.find("\"groups\"") != std::string::npos);
+
+    NEO_EXPECT(sh.eval("stop_gui\n").ok);
+    NEO_EXPECT(!sh.gui_server()->is_running());
 }
 #endif
