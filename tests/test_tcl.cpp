@@ -845,4 +845,75 @@ NEO_TEST(sta_dlh_latch_borrowing_and_hold_check) {
 
     fs::remove(sv_path);
 }
+
+NEO_TEST(gui_hierarchical_design_view_and_tree_api) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/hier_alu_acc.sv";
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path << "}\n"
+       << "analyze -format sverilog {" << rtl_path << "}\n"
+       << "elaborate alu_acc\n"
+       << "create_clock -name clk -period 1.50 [get_ports clk]\n"
+       << "compile\n"
+       << "start_gui -port 0 -no_browser\n";
+    auto res = sh.eval(sc.str());
+    NEO_EXPECT(res.ok);
+    NEO_EXPECT(sh.gui_server() != nullptr && sh.gui_server()->is_running());
+    const uint16_t port = sh.gui_server()->port();
+
+    auto http_get = [&](const std::string& path) -> std::string {
+        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return {};
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            ::close(fd);
+            return {};
+        }
+        std::string req = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+        (void)::send(fd, req.data(), req.size(), 0);
+        std::string resp;
+        char buf[4096];
+        ssize_t n = 0;
+        while ((n = ::recv(fd, buf, sizeof(buf), 0)) > 0) {
+            resp.append(buf, static_cast<size_t>(n));
+        }
+        ::close(fd);
+        return resp;
+    };
+
+    const std::string r_root = http_get("/api/hierarchy?path=");
+    NEO_EXPECT(r_root.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_root.find("\"module_name\":\"alu_acc\"") != std::string::npos);
+    NEO_EXPECT(r_root.find("\"inst_name\":\"u_alu\"") != std::string::npos);
+    NEO_EXPECT(r_root.find("\"total_modules\":2") != std::string::npos);
+
+    const std::string r_flt = http_get("/api/hierarchy?filter=u_alu");
+    NEO_EXPECT(r_flt.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_flt.find("\"path\":\"u_alu\"") != std::string::npos);
+
+    const std::string r_top_view = http_get("/api/hier_view?path=");
+    NEO_EXPECT(r_top_view.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_top_view.find("\"name\":\"u_alu\"") != std::string::npos);
+    NEO_EXPECT(r_top_view.find("\"cat\":5") != std::string::npos);
+    NEO_EXPECT(r_top_view.find("\"target_path\":\"u_alu\"") != std::string::npos);
+    NEO_EXPECT(r_top_view.find("\"width\":8") != std::string::npos);
+
+    const std::string r_sub_view = http_get("/api/hier_view?path=u_alu");
+    NEO_EXPECT(r_sub_view.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_sub_view.find("\"path\":\"u_alu\"") != std::string::npos);
+    NEO_EXPECT(r_sub_view.find("a[7:0]") != std::string::npos);
+    NEO_EXPECT(r_sub_view.find("y[7:0]") != std::string::npos);
+
+    const std::string r_mapped = http_get("/api/hier_view?path=&view=mapped");
+    NEO_EXPECT(r_mapped.find("200 OK") != std::string::npos);
+    NEO_EXPECT(r_mapped.find("\"view\":\"mapped\"") != std::string::npos);
+
+    NEO_EXPECT(sh.eval("stop_gui\n").ok);
+}
 #endif

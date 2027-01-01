@@ -24,9 +24,61 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace neo::gui {
+
+/// Lightweight pre-flatten RTL hierarchy snapshot for Design Vision-style hierarchical browsing.
+struct HierPort {
+    std::string name;
+    ir::PortDir dir = ir::PortDir::Input;
+    uint32_t width  = 1;
+};
+
+struct HierInst {
+    std::string inst_name;
+    std::string module_name;
+    bool is_blackbox = false;
+};
+
+struct HierLocalCell {
+    std::string name;
+    std::string type_name;
+    uint8_t cat    = 0; // 0=comb, 1=seq, 2=macro
+    uint32_t width = 1;
+};
+
+struct HierEdge {
+    // kind: 0 = input port, 1 = child instance, 2 = local cell, 3 = output port
+    int src_kind = 0;
+    int src_idx  = 0;
+    int dst_kind = 0;
+    int dst_idx  = 0;
+    std::string net_name;
+    uint32_t width = 1;
+};
+
+struct HierModule {
+    std::string name;
+    std::string rtl_def_name;
+    std::vector<HierPort> ports;
+    std::vector<HierInst> instances;
+    std::vector<HierLocalCell> local_cells;
+    uint32_t total_local_cells = 0;
+    uint32_t local_seq_cells   = 0;
+    std::vector<HierEdge> edges;
+};
+
+struct HierDesign {
+    std::string top_name;
+    std::unordered_map<std::string, HierModule> modules;
+
+    bool empty() const { return top_name.empty() || modules.empty(); }
+};
+
+/// Extract a lightweight module-level hierarchy snapshot from an unflattened ir::Design.
+HierDesign capture_hierarchy(const ir::Design& design, const tech::LibertyLibrary* lib = nullptr);
 
 /// Snapshot of live design/STA pointers supplied by TclShell.
 /// Protected by `GuiServer`'s internal mutex while serving HTTP requests.
@@ -34,6 +86,8 @@ struct GuiContext {
     const ir::Module* top_module = nullptr;
     const tech::LibertyLibrary* library = nullptr;
     const sta::StaReport* sta_report = nullptr;
+    const HierDesign* hier_design = nullptr;
+    const ir::Design* live_design = nullptr;
     std::string design_name;
 };
 
@@ -85,9 +139,26 @@ private:
         double area = 0.0;
     };
 
+    struct HierTreeNode {
+        std::string path;        // "" for top, "u_a/u_b" for nested instances
+        std::string inst_name;
+        std::string module_name;
+        std::string rtl_def_name;
+        int parent = -1;
+        bool is_blackbox = false;
+        std::vector<int> children;
+        uint32_t local_rtl_cells  = 0;
+        uint32_t mapped_cells     = 0;
+        uint32_t mapped_seq_cells = 0;
+        double mapped_area        = 0.0;
+        double worst_slack_ns     = 999.0;
+        std::vector<uint32_t> owned_mapped_cells;
+    };
+
     void serve_loop();
     void handle_client(int client_fd);
     void rebuild_overview_locked();
+    void rebuild_hierarchy_locked();
 
     std::string build_index_html();
     std::string build_summary_json();
@@ -97,6 +168,10 @@ private:
                                 const std::vector<uint32_t>& extra_cells = {},
                                 int expand_in_cell = -1,
                                 int expand_out_cell = -1);
+    std::string build_hierarchy_json(const std::string& path, const std::string& filter = "");
+    std::string build_hier_view_json(const std::string& path,
+                                     const std::string& expand_type = "",
+                                     const std::string& view_mode = "auto");
     std::string build_overview_meta_json();
     std::vector<uint8_t> build_overview_binary(const std::string& color_mode);
     std::string build_pick_json(float x, float y);
@@ -105,6 +180,10 @@ private:
     mutable std::mutex mu_;
     GuiContext ctx_;
     bool overview_dirty_ = true;
+    bool hier_dirty_     = true;
+    HierDesign fallback_hier_;
+    std::vector<HierTreeNode> hier_nodes_;
+    std::unordered_map<std::string, int> hier_path_to_idx_;
     std::vector<OverviewCell> overview_cells_;
     std::vector<OverviewGroup> overview_groups_;
     double overview_min_slack_ = -0.2;

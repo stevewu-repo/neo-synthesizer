@@ -125,6 +125,7 @@ void TclShell::attach_design(ir::Design design) {
     has_design_ = (design_.top() != nullptr);
     if (has_design_) top_module_ = design_.top()->name;
     is_compiled_ = false;
+    hier_snapshot_.reset();
     last_sta_.reset();
 }
 
@@ -376,6 +377,8 @@ bool TclShell::run_compile(bool ultra, bool gate_clock, std::ostream& os, std::s
     };
 
     guidance_ = {};
+    // Capture lightweight pre-flatten RTL hierarchy snapshot for hierarchical Design View in GUI.
+    hier_snapshot_ = gui::capture_hierarchy(design_, lib_.has_value() ? &(*lib_) : nullptr);
     // Stage 1a: Flatten + ProcLower + RTL OptClean (with word-level CSE & Mux resource sharing)
     if (!run_step("flatten", passes::FlattenPass(&guidance_))) return false;
     if (!run_step("proc_lower", passes::ProcLowerPass())) return false;
@@ -864,6 +867,7 @@ int TclShell::dispatch_command(const std::string& cmd,
         has_design_ = (design_.top() != nullptr);
         top_module_ = has_design_ ? design_.top()->name : top;
         is_compiled_ = false;
+        hier_snapshot_.reset();
         last_sta_.reset();
         os << "[RTL] Elaborated top module '" << top_module_ << "' ("
            << design_.modules.size() << " module(s))\n";
@@ -910,6 +914,7 @@ int TclShell::dispatch_command(const std::string& cmd,
         has_design_  = (design_.top() != nullptr);
         top_module_  = has_design_ ? design_.top()->name : "";
         is_compiled_ = false;
+        hier_snapshot_.reset();
         last_sta_.reset();
         os << "[RTL] Loaded design '" << top_module_ << "' from " << files.size() << " file(s)\n";
         tcl_res = "1";
@@ -2045,6 +2050,10 @@ int TclShell::dispatch_command(const std::string& cmd,
         gctx.top_module  = has_design_ ? design_.top() : nullptr;
         gctx.library     = lib_.has_value() ? &(*lib_) : nullptr;
         gctx.sta_report  = last_sta_.has_value() ? &(*last_sta_) : nullptr;
+        gctx.hier_design = (hier_snapshot_.has_value() && !hier_snapshot_->empty())
+                               ? &(*hier_snapshot_)
+                               : nullptr;
+        gctx.live_design = has_design_ ? &design_ : nullptr;
         gctx.design_name = gctx.top_module ? gctx.top_module->name : top_module_;
 
         if (!gui_server_) gui_server_ = std::make_unique<gui::GuiServer>();

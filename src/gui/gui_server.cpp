@@ -282,6 +282,7 @@ bool GuiServer::start(GuiContext ctx, uint16_t requested_port, std::string* err_
         std::lock_guard<std::mutex> lk(mu_);
         ctx_ = ctx;
         overview_dirty_ = true;
+        hier_dirty_     = true;
     }
 
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -326,6 +327,7 @@ void GuiServer::update_context(GuiContext ctx) {
     std::lock_guard<std::mutex> lk(mu_);
     ctx_ = ctx;
     overview_dirty_ = true;
+    hier_dirty_     = true;
 }
 
 void GuiServer::stop() {
@@ -425,6 +427,16 @@ void GuiServer::handle_client(int client_fd) {
         int expand_out = params.count("expand_out") ? std::atoi(params["expand_out"].c_str()) : -1;
         send_http_text(client_fd, "200 OK", "application/json",
                        build_cone_json(path_idx, cell_q, depth, grp, extra_cells, expand_in, expand_out));
+    } else if (path == "/api/hierarchy") {
+        std::string hpath = params.count("path") ? params["path"] : "";
+        std::string hflt  = params.count("filter") ? params["filter"] : "";
+        send_http_text(client_fd, "200 OK", "application/json", build_hierarchy_json(hpath, hflt));
+    } else if (path == "/api/hier_view") {
+        std::string hpath = params.count("path") ? params["path"] : "";
+        std::string exp_t = params.count("expand_type") ? params["expand_type"] : "";
+        std::string vmode = params.count("view") ? params["view"] : "auto";
+        send_http_text(client_fd, "200 OK", "application/json",
+                       build_hier_view_json(hpath, exp_t, vmode));
     } else if (path == "/api/overview_meta") {
         send_http_text(client_fd, "200 OK", "application/json", build_overview_meta_json());
     } else if (path == "/api/overview") {
@@ -1464,6 +1476,1054 @@ std::string GuiServer::build_search_json(const std::string& query, uint32_t limi
                 found++;
             }
         }
+    }
+    oss << "]}";
+    return oss.str();
+}
+
+namespace {
+
+void collect_sig_wires(const ir::SigSpec& sig, std::unordered_set<ir::WireId>& out) {
+    for (const auto& ch : sig.chunks()) {
+        if (ch.is_wire()) out.insert(*ch.wire);
+    }
+}
+
+void collect_proc_stmts(const std::vector<ir::ProcStmt>& stmts,
+                        std::unordered_set<ir::WireId>& reads,
+                        std::unordered_set<ir::WireId>& writes) {
+    for (const auto& st : stmts) {
+        if (std::holds_alternative<ir::ProcAssign>(st)) {
+            const auto& a = std::get<ir::ProcAssign>(st);
+            collect_sig_wires(a.lhs, writes);
+            collect_sig_wires(a.rhs, reads);
+        } else if (const auto& sw = std::get<std::unique_ptr<ir::ProcSwitch>>(st)) {
+            collect_sig_wires(sw->cond, reads);
+            for (const auto& cs : sw->cases) {
+                for (const auto& cmp : cs.compare) collect_sig_wires(cmp, reads);
+                collect_proc_stmts(cs.body, reads, writes);
+            }
+        }
+    }
+}
+
+bool is_global_ctrl_name(const std::string& nm) {
+    std::string lo = nm;
+    for (char& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return lo == "clock" || lo == "clk" || lo == "reset" || lo == "rst" || lo == "rst_n" ||
+           lo == "resetn" || lo == "aresetn" || lo == "gclk";
+}
+
+std::string to_lower_copy(const std::string& s) {
+    std::string r = s;
+    for (char& ch : r) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return r;
+}
+
+} // namespace
+
+HierDesign capture_hierarchy(const ir::Design& design, const tech::LibertyLibrary* lib) {
+    HierDesign hd;
+    const ir::Module* top = design.top();
+    if (!top) return hd;
+    hd.top_name = top->name;
+
+    struct EndpointRef {
+        int kind; // 0=in_port, 1=child_inst, 2=local_cell, 3=out_port
+        int idx;
+        bool operator==(const EndpointRef& o) const = default;
+    };
+
+    // Cap stored local cells and edges per module so giant flat SoC modules stay sub-millisecond.
+    constexpr size_t kMaxLocalCellsPerMod = 256;
+    constexpr size_t kMaxEdgesPerMod      = 4000;
+
+    for (const auto& mod : design.modules) {
+        HierModule hm;
+        hm.name         = mod.name;
+        hm.rtl_def_name = mod.rtl_def_name.empty() ? mod.name : mod.rtl_def_name;
+
+        std::unordered_map<ir::WireId, std::vector<EndpointRef>> wire_drivers;
+        std::unordered_map<ir::WireId, std::vector<EndpointRef>> wire_sinks;
+
+        int in_port_idx = 0, out_port_idx = 0;
+        for (ir::WireId wid : mod.port_wires()) {
+            const auto& w = mod.wires[wid];
+            hm.ports.push_back(HierPort{w.name, w.port_dir, w.width});
+            if (w.port_dir == ir::PortDir::Input) {
+                wire_drivers[wid].push_back({0, in_port_idx++});
+            } else if (w.port_dir == ir::PortDir::Output || w.port_dir == ir::PortDir::InOut) {
+                wire_sinks[wid].push_back({3, out_port_idx++});
+                if (w.port_dir == ir::PortDir::InOut) {
+                    wire_drivers[wid].push_back({0, in_port_idx++});
+                }
+            }
+        }
+
+        // Index submodule instances and local RTL cells.
+        for (const auto& c : mod.cells) {
+            if (c.kind == ir::CellKind::Instance) {
+                const int inst_idx = static_cast<int>(hm.instances.size());
+                const ir::Module* child_mod = design.find_module(c.type_name);
+                hm.instances.push_back(HierInst{c.name, c.type_name, child_mod == nullptr});
+                for (const auto& [pname, sig] : c.ports) {
+                    bool is_out = false;
+                    if (child_mod) {
+                        if (auto cw = child_mod->find_wire(pname)) {
+                            auto dir = child_mod->wires[*cw].port_dir;
+                            is_out = (dir == ir::PortDir::Output || dir == ir::PortDir::InOut);
+                        }
+                    } else {
+                        is_out = is_cell_output_port(c, pname, lib);
+                    }
+                    std::unordered_set<ir::WireId> wids;
+                    collect_sig_wires(sig, wids);
+                    for (ir::WireId wid : wids) {
+                        if (is_out) wire_drivers[wid].push_back({1, inst_idx});
+                        else wire_sinks[wid].push_back({1, inst_idx});
+                    }
+                }
+            } else {
+                hm.total_local_cells++;
+                uint8_t cat = classify_cell(c, lib);
+                if (cat == 1) hm.local_seq_cells++;
+                if (hm.local_cells.size() < kMaxLocalCellsPerMod) {
+                    const int lc_idx = static_cast<int>(hm.local_cells.size());
+                    std::string tname = c.type_name.empty()
+                                            ? std::string(ir::cell_kind_name(c.kind))
+                                            : c.type_name;
+                    uint32_t wbits = 1;
+                    if (c.has_port("Y")) wbits = std::max(1u, c.port("Y").width());
+                    else if (c.has_port("Q")) wbits = std::max(1u, c.port("Q").width());
+                    hm.local_cells.push_back(HierLocalCell{c.name, tname, cat, wbits});
+                    for (const auto& [pname, sig] : c.ports) {
+                        bool is_out = is_cell_output_port(c, pname, lib);
+                        std::unordered_set<ir::WireId> wids;
+                        collect_sig_wires(sig, wids);
+                        for (ir::WireId wid : wids) {
+                            if (is_out) wire_drivers[wid].push_back({2, lc_idx});
+                            else wire_sinks[wid].push_back({2, lc_idx});
+                        }
+                    }
+                }
+            }
+        }
+
+        // Summarize behavioral processes (always_ff / always_comb / always_latch) as local RTL blocks.
+        for (size_t pi = 0; pi < mod.processes.size(); ++pi) {
+            const auto& pr = mod.processes[pi];
+            std::unordered_set<ir::WireId> reads, writes;
+            collect_proc_stmts(pr.root_body, reads, writes);
+            bool is_ff = false, is_latch = false;
+            for (const auto& sy : pr.syncs) {
+                collect_sig_wires(sy.signal, reads);
+                if (sy.kind == ir::SyncKind::Posedge || sy.kind == ir::SyncKind::Negedge) is_ff = true;
+                else if (sy.kind == ir::SyncKind::High || sy.kind == ir::SyncKind::Low) is_latch = true;
+                for (const auto& act : sy.actions) {
+                    collect_sig_wires(act.lhs, writes);
+                    collect_sig_wires(act.rhs, reads);
+                }
+            }
+            const bool is_seq = is_ff || is_latch;
+            hm.total_local_cells++;
+            if (is_seq) hm.local_seq_cells++;
+            if (hm.local_cells.size() < kMaxLocalCellsPerMod) {
+                const int lc_idx = static_cast<int>(hm.local_cells.size());
+                std::string pname = pr.name.empty()
+                                        ? ((is_ff ? "always_ff_" : (is_latch ? "always_latch_" : "always_comb_")) +
+                                           std::to_string(pi))
+                                        : pr.name;
+                std::string tname = is_ff ? "DFF_PROC" : (is_latch ? "LATCH_PROC" : "COMB_PROC");
+                hm.local_cells.push_back(HierLocalCell{pname, tname, static_cast<uint8_t>(is_seq ? 1 : 0), 1});
+                for (ir::WireId wid : writes) wire_drivers[wid].push_back({2, lc_idx});
+                for (ir::WireId wid : reads) {
+                    if (!writes.count(wid)) wire_sinks[wid].push_back({2, lc_idx});
+                }
+            }
+        }
+
+        // Propagate wire-level aliases across continuous assignments (`assign a = b`).
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const auto& conn : mod.connections) {
+                std::unordered_set<ir::WireId> lw, rw;
+                collect_sig_wires(conn.lhs, lw);
+                collect_sig_wires(conn.rhs, rw);
+                for (ir::WireId r : rw) {
+                    auto dit = wire_drivers.find(r);
+                    if (dit == wire_drivers.end()) continue;
+                    // Copy first because mutating wire_drivers could rehash.
+                    auto dcopy = dit->second;
+                    for (ir::WireId l : lw) {
+                        if (l == r) continue;
+                        auto& dst = wire_drivers[l];
+                        for (const auto& ep : dcopy) {
+                            if (dst.size() < 8 && std::find(dst.begin(), dst.end(), ep) == dst.end()) {
+                                dst.push_back(ep);
+                            }
+                        }
+                    }
+                }
+                for (ir::WireId l : lw) {
+                    auto sit = wire_sinks.find(l);
+                    if (sit == wire_sinks.end()) continue;
+                    auto scopy = sit->second;
+                    for (ir::WireId r : rw) {
+                        if (l == r) continue;
+                        auto& dst = wire_sinks[r];
+                        for (const auto& ep : scopy) {
+                            if (dst.size() < 32 && std::find(dst.begin(), dst.end(), ep) == dst.end()) {
+                                dst.push_back(ep);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Deduplicate directed bus edges between ports, submodule instances, and local cells.
+        struct EdgeKey {
+            int sk, si, dk, di;
+            bool operator<(const EdgeKey& o) const {
+                return std::tie(sk, si, dk, di) < std::tie(o.sk, o.si, o.dk, o.di);
+            }
+        };
+        std::map<EdgeKey, size_t> edge_map;
+        for (ir::WireId wid = 0; wid < mod.wires.size(); ++wid) {
+            auto dit = wire_drivers.find(wid);
+            auto sit = wire_sinks.find(wid);
+            if (dit == wire_drivers.end() || sit == wire_sinks.end()) continue;
+            const auto& w = mod.wires[wid];
+            // Skip high-fanout global clock/reset fanout nets to keep block diagrams readable.
+            if (is_global_ctrl_name(w.name) && sit->second.size() > 16) continue;
+            if (sit->second.size() > 64) continue;
+            for (const auto& drv : dit->second) {
+                for (const auto& snk : sit->second) {
+                    if (drv == snk) continue;
+                    EdgeKey ek{drv.kind, drv.idx, snk.kind, snk.idx};
+                    auto it = edge_map.find(ek);
+                    if (it != edge_map.end()) {
+                        hm.edges[it->second].width = std::max(hm.edges[it->second].width, w.width);
+                    } else if (hm.edges.size() < kMaxEdgesPerMod) {
+                        edge_map[ek] = hm.edges.size();
+                        hm.edges.push_back(HierEdge{drv.kind, drv.idx, snk.kind, snk.idx, w.name, w.width});
+                    }
+                }
+            }
+        }
+
+        hd.modules[hm.name] = std::move(hm);
+    }
+    return hd;
+}
+
+void GuiServer::rebuild_hierarchy_locked() {
+    if (!hier_dirty_) return;
+    hier_dirty_ = false;
+    hier_nodes_.clear();
+    hier_path_to_idx_.clear();
+    fallback_hier_ = {};
+
+    const HierDesign* hd = ctx_.hier_design;
+    if ((!hd || hd->empty()) && ctx_.live_design && ctx_.live_design->top()) {
+        fallback_hier_ = capture_hierarchy(*ctx_.live_design, ctx_.library);
+        if (!fallback_hier_.empty()) hd = &fallback_hier_;
+    }
+
+    // If no pre-flatten RTL snapshot exists (e.g., flat gate-level netlist loaded directly),
+    // synthesize a lightweight single-module root so the Hierarchy tab still works gracefully.
+    if (!hd || hd->empty()) {
+        if (!ctx_.top_module) return;
+        HierModule root_m;
+        root_m.name = ctx_.top_module->name;
+        root_m.rtl_def_name = ctx_.top_module->name;
+        for (ir::WireId wid : ctx_.top_module->port_wires()) {
+            const auto& w = ctx_.top_module->wires[wid];
+            root_m.ports.push_back(HierPort{w.name, w.port_dir, w.width});
+        }
+        root_m.total_local_cells = static_cast<uint32_t>(ctx_.top_module->cells.size());
+        fallback_hier_.top_name = root_m.name;
+        fallback_hier_.modules[root_m.name] = std::move(root_m);
+        hd = &fallback_hier_;
+    }
+
+    // 1. Expand the RTL module hierarchy into an instance tree (capped at 25,000 nodes).
+    constexpr size_t kMaxTreeNodes = 25000;
+    std::unordered_set<std::string> active_stack;
+    auto build_node = [&](const std::string& path,
+                          const std::string& inst_name,
+                          const std::string& mod_name,
+                          int parent_idx,
+                          bool is_bb,
+                          auto&& self) -> int {
+        if (hier_nodes_.size() >= kMaxTreeNodes) return -1;
+        const int idx = static_cast<int>(hier_nodes_.size());
+        HierTreeNode tn;
+        tn.path        = path;
+        tn.inst_name   = inst_name;
+        tn.module_name = mod_name;
+        tn.parent      = parent_idx;
+        tn.is_blackbox = is_bb;
+        auto mit = hd->modules.find(mod_name);
+        if (mit != hd->modules.end()) {
+            tn.rtl_def_name    = mit->second.rtl_def_name;
+            tn.local_rtl_cells = mit->second.total_local_cells;
+        } else {
+            tn.rtl_def_name = mod_name;
+            tn.is_blackbox  = true;
+        }
+        hier_nodes_.push_back(std::move(tn));
+        hier_path_to_idx_[path] = idx;
+
+        if (mit != hd->modules.end() && !active_stack.count(mod_name)) {
+            active_stack.insert(mod_name);
+            for (const auto& inst : mit->second.instances) {
+                std::string cpath = path.empty() ? inst.inst_name : (path + "/" + inst.inst_name);
+                int cidx = self(cpath, inst.inst_name, inst.module_name, idx, inst.is_blackbox, self);
+                if (cidx >= 0) hier_nodes_[idx].children.push_back(cidx);
+            }
+            active_stack.erase(mod_name);
+        }
+        return idx;
+    };
+
+    build_node("", hd->top_name, hd->top_name, -1, false, build_node);
+    if (hier_nodes_.empty()) return;
+
+    // 2. Roll up post-synthesis mapped cells, area, and worst slack from top_module into every tree node.
+    const ir::Module* mod = ctx_.top_module;
+    const sta::StaReport* rep = ctx_.sta_report;
+    if (!mod) return;
+
+    auto resolve_owner_node = [&](const ir::Cell& c) -> int {
+        auto try_slash_path = [&](const std::string& s) -> int {
+            if (s.empty()) return -1;
+            std::string cur = s;
+            while (!cur.empty()) {
+                auto it = hier_path_to_idx_.find(cur);
+                if (it != hier_path_to_idx_.end()) return it->second;
+                size_t sl = cur.rfind('/');
+                if (sl == std::string::npos) break;
+                cur.resize(sl);
+            }
+            return -1;
+        };
+        if (!c.rtl_hier_name.empty()) {
+            int hit = try_slash_path(c.rtl_hier_name);
+            if (hit >= 0) return hit;
+        }
+        // Convert flattened "__" separator in cell names into "/" hierarchy path segments.
+        if (c.name.find("__") != std::string::npos) {
+            std::string s;
+            s.reserve(c.name.size());
+            for (size_t i = 0; i < c.name.size(); ++i) {
+                if (i + 1 < c.name.size() && c.name[i] == '_' && c.name[i + 1] == '_') {
+                    s.push_back('/');
+                    ++i;
+                } else {
+                    s.push_back(c.name[i]);
+                }
+            }
+            int hit = try_slash_path(s);
+            if (hit >= 0) return hit;
+        }
+        if (c.name.find('/') != std::string::npos) {
+            int hit = try_slash_path(c.name);
+            if (hit >= 0) return hit;
+        }
+        return 0; // top module
+    };
+
+    for (uint32_t ci = 0; ci < mod->cells.size(); ++ci) {
+        const auto& c = mod->cells[ci];
+        int owner = resolve_owner_node(c);
+        uint8_t cat = classify_cell(c, ctx_.library);
+        double area = 0.0;
+        if ((c.kind == ir::CellKind::TargetCell || c.kind == ir::CellKind::Instance) && ctx_.library) {
+            if (const auto* lc = ctx_.library->find_cell(c.type_name)) area = lc->area;
+        }
+        double slk = 999.0;
+        if (rep && ci < rep->cell_slack.size() && std::isfinite(rep->cell_slack[ci]) &&
+            std::abs(rep->cell_slack[ci]) < 1e5) {
+            slk = rep->cell_slack[ci];
+        }
+        if (hier_nodes_[owner].owned_mapped_cells.size() < 512) {
+            hier_nodes_[owner].owned_mapped_cells.push_back(ci);
+        }
+        for (int cur = owner; cur >= 0; cur = hier_nodes_[cur].parent) {
+            auto& nd = hier_nodes_[cur];
+            nd.mapped_cells++;
+            if (cat == 1) nd.mapped_seq_cells++;
+            nd.mapped_area += area;
+            if (slk < nd.worst_slack_ns) nd.worst_slack_ns = slk;
+        }
+    }
+}
+
+std::string GuiServer::build_hierarchy_json(const std::string& path, const std::string& filter) {
+    std::lock_guard<std::mutex> lk(mu_);
+    rebuild_hierarchy_locked();
+    if (hier_nodes_.empty()) return "{\"found\":false,\"children\":[],\"breadcrumb\":[]}";
+
+    const HierDesign* hd = (ctx_.hier_design && !ctx_.hier_design->empty())
+                               ? ctx_.hier_design
+                               : &fallback_hier_;
+
+    // Global hierarchy search mode when `filter` is non-empty.
+    if (!filter.empty()) {
+        std::string fl = to_lower_copy(filter);
+        std::ostringstream oss;
+        oss << "{\"found\":true,\"filter\":\"" << json_escape(filter) << "\",\"matches\":[";
+        uint32_t cnt = 0;
+        for (const auto& nd : hier_nodes_) {
+            if (cnt >= 60) break;
+            if (to_lower_copy(nd.inst_name).find(fl) != std::string::npos ||
+                to_lower_copy(nd.module_name).find(fl) != std::string::npos ||
+                to_lower_copy(nd.path).find(fl) != std::string::npos) {
+                if (cnt > 0) oss << ",";
+                oss << "{\"path\":\"" << json_escape(nd.path) << "\""
+                    << ",\"inst_name\":\"" << json_escape(nd.inst_name) << "\""
+                    << ",\"module_name\":\"" << json_escape(nd.module_name) << "\""
+                    << ",\"child_count\":" << nd.children.size()
+                    << ",\"mapped_cells\":" << nd.mapped_cells
+                    << ",\"mapped_area\":" << json_num(nd.mapped_area)
+                    << ",\"worst_slack_ns\":" << json_num(nd.worst_slack_ns) << "}";
+                cnt++;
+            }
+        }
+        oss << "]}";
+        return oss.str();
+    }
+
+    int idx = 0;
+    if (auto it = hier_path_to_idx_.find(path); it != hier_path_to_idx_.end()) idx = it->second;
+    const auto& nd = hier_nodes_[idx];
+
+    auto emit_node_summary = [&](std::ostringstream& oss, const HierTreeNode& n) {
+        oss << "{\"path\":\"" << json_escape(n.path) << "\""
+            << ",\"inst_name\":\"" << json_escape(n.inst_name) << "\""
+            << ",\"module_name\":\"" << json_escape(n.module_name) << "\""
+            << ",\"rtl_def_name\":\"" << json_escape(n.rtl_def_name) << "\""
+            << ",\"is_blackbox\":" << (n.is_blackbox ? "true" : "false")
+            << ",\"child_count\":" << n.children.size()
+            << ",\"local_rtl_cells\":" << n.local_rtl_cells
+            << ",\"mapped_cells\":" << n.mapped_cells
+            << ",\"mapped_seq_cells\":" << n.mapped_seq_cells
+            << ",\"mapped_area\":" << json_num(n.mapped_area)
+            << ",\"worst_slack_ns\":" << json_num(n.worst_slack_ns) << "}";
+    };
+
+    std::ostringstream oss;
+    std::unordered_set<std::string> uniq_defs;
+    for (const auto& [_, m] : hd->modules) uniq_defs.insert(m.rtl_def_name.empty() ? m.name : m.rtl_def_name);
+    oss << "{\"found\":true,\"total_modules\":" << uniq_defs.size()
+        << ",\"total_instances\":" << hier_nodes_.size() << ",\"node\":";
+    emit_node_summary(oss, nd);
+
+    // Ports of this module.
+    oss << ",\"ports\":[";
+    if (auto mit = hd->modules.find(nd.module_name); mit != hd->modules.end()) {
+        for (size_t i = 0; i < mit->second.ports.size(); ++i) {
+            const auto& p = mit->second.ports[i];
+            if (i > 0) oss << ",";
+            const char* dstr = (p.dir == ir::PortDir::Input) ? "in"
+                               : (p.dir == ir::PortDir::Output ? "out" : "inout");
+            oss << "{\"name\":\"" << json_escape(p.name) << "\",\"dir\":\"" << dstr
+                << "\",\"width\":" << p.width << "}";
+        }
+    }
+    oss << "],\"breadcrumb\":[";
+    std::vector<int> chain;
+    for (int cur = idx; cur >= 0; cur = hier_nodes_[cur].parent) chain.push_back(cur);
+    std::reverse(chain.begin(), chain.end());
+    for (size_t i = 0; i < chain.size(); ++i) {
+        if (i > 0) oss << ",";
+        const auto& c = hier_nodes_[chain[i]];
+        oss << "{\"path\":\"" << json_escape(c.path) << "\""
+            << ",\"inst_name\":\"" << json_escape(c.inst_name) << "\""
+            << ",\"module_name\":\"" << json_escape(c.module_name) << "\"}";
+    }
+    oss << "],";
+
+    // Immediate children (grouped cleanly by module_name when > 50 children so huge arrays stay fast).
+    if (nd.children.size() <= 50) {
+        oss << "\"grouped\":false,\"children\":[";
+        for (size_t i = 0; i < nd.children.size(); ++i) {
+            if (i > 0) oss << ",";
+            emit_node_summary(oss, hier_nodes_[nd.children[i]]);
+        }
+        oss << "],\"groups\":[]}";
+    } else {
+        struct GrpAcc {
+            std::string module_name;
+            std::vector<int> members;
+            uint32_t mapped_cells = 0;
+            double mapped_area = 0.0;
+            double worst_slack = 999.0;
+        };
+        std::map<std::string, GrpAcc> grps;
+        for (int ci : nd.children) {
+            const auto& ch = hier_nodes_[ci];
+            const std::string& gkey = ch.rtl_def_name.empty() ? ch.module_name : ch.rtl_def_name;
+            auto& g = grps[gkey];
+            g.module_name = gkey;
+            g.members.push_back(ci);
+            g.mapped_cells += ch.mapped_cells;
+            g.mapped_area  += ch.mapped_area;
+            g.worst_slack   = std::min(g.worst_slack, ch.worst_slack_ns);
+        }
+        std::vector<GrpAcc> gvec;
+        gvec.reserve(grps.size());
+        for (auto& [_, g] : grps) gvec.push_back(std::move(g));
+        std::sort(gvec.begin(), gvec.end(), [](const GrpAcc& a, const GrpAcc& b) {
+            if (a.members.size() != b.members.size()) return a.members.size() > b.members.size();
+            return a.module_name < b.module_name;
+        });
+
+        oss << "\"grouped\":true,\"children\":[],\"groups\":[";
+        for (size_t gi = 0; gi < gvec.size(); ++gi) {
+            const auto& g = gvec[gi];
+            if (gi > 0) oss << ",";
+            oss << "{\"module_name\":\"" << json_escape(g.module_name) << "\""
+                << ",\"count\":" << g.members.size()
+                << ",\"mapped_cells\":" << g.mapped_cells
+                << ",\"mapped_area\":" << json_num(g.mapped_area)
+                << ",\"worst_slack_ns\":" << json_num(g.worst_slack)
+                << ",\"samples\":[";
+            size_t lim = std::min<size_t>(40, g.members.size());
+            for (size_t k = 0; k < lim; ++k) {
+                if (k > 0) oss << ",";
+                emit_node_summary(oss, hier_nodes_[g.members[k]]);
+            }
+            oss << "]}";
+        }
+        oss << "]}";
+    }
+    return oss.str();
+}
+
+std::string GuiServer::build_hier_view_json(const std::string& path,
+                                            const std::string& expand_type,
+                                            const std::string& view_mode) {
+    std::lock_guard<std::mutex> lk(mu_);
+    rebuild_hierarchy_locked();
+    if (hier_nodes_.empty()) return "{\"title\":\"(empty)\",\"nodes\":[],\"edges\":[],\"breadcrumb\":[]}";
+
+    const HierDesign* hd = (ctx_.hier_design && !ctx_.hier_design->empty())
+                               ? ctx_.hier_design
+                               : &fallback_hier_;
+    int idx = 0;
+    if (auto it = hier_path_to_idx_.find(path); it != hier_path_to_idx_.end()) idx = it->second;
+    const auto& nd = hier_nodes_[idx];
+    const HierModule* hm = nullptr;
+    if (auto mit = hd->modules.find(nd.module_name); mit != hd->modules.end()) hm = &mit->second;
+
+    // Build breadcrumb chain.
+    std::vector<int> chain;
+    for (int cur = idx; cur >= 0; cur = hier_nodes_[cur].parent) chain.push_back(cur);
+    std::reverse(chain.begin(), chain.end());
+
+    // Collect subtree mapped cells (capped at 200) to support optional "Mapped Gates" view.
+    std::vector<uint32_t> subtree_cells;
+    {
+        std::queue<int> q;
+        q.push(idx);
+        while (!q.empty() && subtree_cells.size() < 200) {
+            int cur = q.front();
+            q.pop();
+            for (uint32_t ci : hier_nodes_[cur].owned_mapped_cells) {
+                if (subtree_cells.size() >= 200) break;
+                subtree_cells.push_back(ci);
+            }
+            for (int ch : hier_nodes_[cur].children) q.push(ch);
+        }
+    }
+
+    const bool has_rtl_blocks = hm && (!nd.children.empty() || !hm->local_cells.empty());
+    const bool use_mapped = (view_mode == "mapped") || (!has_rtl_blocks && !subtree_cells.empty());
+
+    auto emit_header = [&](std::ostringstream& oss, const std::string& title, const char* active_view) {
+        oss << "{\"title\":\"" << json_escape(title) << "\""
+            << ",\"path\":\"" << json_escape(nd.path) << "\""
+            << ",\"inst_name\":\"" << json_escape(nd.inst_name) << "\""
+            << ",\"module_name\":\"" << json_escape(nd.module_name) << "\""
+            << ",\"view\":\"" << active_view << "\""
+            << ",\"has_mapped_gates\":" << (!subtree_cells.empty() ? "true" : "false")
+            << ",\"child_count\":" << nd.children.size()
+            << ",\"mapped_cells\":" << nd.mapped_cells
+            << ",\"mapped_area\":" << json_num(nd.mapped_area)
+            << ",\"worst_slack_ns\":" << json_num(nd.worst_slack_ns)
+            << ",\"breadcrumb\":[";
+        for (size_t i = 0; i < chain.size(); ++i) {
+            if (i > 0) oss << ",";
+            const auto& c = hier_nodes_[chain[i]];
+            oss << "{\"path\":\"" << json_escape(c.path) << "\""
+                << ",\"inst_name\":\"" << json_escape(c.inst_name) << "\""
+                << ",\"module_name\":\"" << json_escape(c.module_name) << "\"}";
+        }
+        oss << "],";
+    };
+
+    // ---- Mode A: Post-synthesis Mapped Standard-Cell View for this module subtree ----
+    if (use_mapped && ctx_.top_module && !subtree_cells.empty()) {
+        const ir::Module* mod = ctx_.top_module;
+        const sta::StaReport* rep = ctx_.sta_report;
+        std::sort(subtree_cells.begin(), subtree_cells.end());
+        subtree_cells.erase(std::unique(subtree_cells.begin(), subtree_cells.end()), subtree_cells.end());
+
+        std::unordered_map<uint32_t, int> cell_to_node;
+        for (size_t i = 0; i < subtree_cells.size(); ++i) cell_to_node[subtree_cells[i]] = static_cast<int>(i);
+
+        auto bit_key = [](ir::WireId wid, uint32_t bit) -> uint64_t {
+            return (static_cast<uint64_t>(wid) << 32) | static_cast<uint64_t>(bit);
+        };
+        std::unordered_map<uint64_t, std::vector<int>> bit_sinks;
+        for (size_t i = 0; i < subtree_cells.size(); ++i) {
+            const auto& c = mod->cells[subtree_cells[i]];
+            for (const auto& [pname, sig] : c.ports) {
+                if (is_cell_output_port(c, pname, ctx_.library)) continue;
+                for (const auto& b : sig.to_bits()) {
+                    if (!b.is_const()) bit_sinks[bit_key(*b.wire, b.offset)].push_back(static_cast<int>(i));
+                }
+            }
+        }
+        const size_t n = subtree_cells.size();
+        struct MEdge { int src, dst; std::string net; };
+        std::vector<MEdge> edges;
+        std::set<std::pair<int, int>> seen;
+        std::vector<std::vector<int>> adj(n), radj(n);
+        std::vector<int> indeg(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            const auto& c = mod->cells[subtree_cells[i]];
+            for (const auto& [pname, sig] : c.ports) {
+                if (!is_cell_output_port(c, pname, ctx_.library)) continue;
+                for (const auto& b : sig.to_bits()) {
+                    if (b.is_const()) continue;
+                    auto sit = bit_sinks.find(bit_key(*b.wire, b.offset));
+                    if (sit == bit_sinks.end()) continue;
+                    std::string net_nm = (*b.wire < mod->wires.size()) ? mod->wires[*b.wire].name : "";
+                    for (int v : sit->second) {
+                        int u = static_cast<int>(i);
+                        if (u == v || !seen.insert({u, v}).second) continue;
+                        edges.push_back({u, v, net_nm});
+                        if (classify_cell(mod->cells[subtree_cells[v]], ctx_.library) != 1) {
+                            adj[u].push_back(v);
+                            radj[v].push_back(u);
+                            indeg[v]++;
+                        }
+                    }
+                }
+            }
+        }
+        std::vector<int> level(n, 0);
+        std::queue<int> q;
+        for (size_t i = 0; i < n; ++i) if (indeg[i] == 0) q.push(static_cast<int>(i));
+        while (!q.empty()) {
+            int u = q.front(); q.pop();
+            for (int v : adj[u]) {
+                level[v] = std::max(level[v], level[u] + 1);
+                if (--indeg[v] == 0) q.push(v);
+            }
+        }
+        int max_lvl = 0;
+        for (int l : level) max_lvl = std::max(max_lvl, l);
+        std::vector<std::vector<int>> layers(static_cast<size_t>(max_lvl) + 1);
+        for (size_t i = 0; i < n; ++i) layers[static_cast<size_t>(level[i])].push_back(static_cast<int>(i));
+        std::vector<float> nx(n, 0.0f), ny(n, 0.0f);
+        for (size_t l = 0; l < layers.size(); ++l) {
+            float y0 = -static_cast<float>(layers[l].size()) * 88.0f * 0.5f;
+            for (size_t r = 0; r < layers[l].size(); ++r) {
+                nx[layers[l][r]] = static_cast<float>(l) * 230.0f;
+                ny[layers[l][r]] = y0 + static_cast<float>(r) * 88.0f;
+            }
+        }
+
+        std::ostringstream oss;
+        std::string title = (nd.path.empty() ? nd.module_name : nd.path) + " : " + nd.module_name +
+                            " (Mapped Gates, showing " + std::to_string(n) + " of " +
+                            std::to_string(nd.mapped_cells) + ")";
+        emit_header(oss, title, "mapped");
+        oss << "\"nodes\":[";
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t ci = subtree_cells[i];
+            const auto& c = mod->cells[ci];
+            uint8_t cat = classify_cell(c, ctx_.library);
+            double slk = (rep && ci < rep->cell_slack.size() && std::isfinite(rep->cell_slack[ci]) &&
+                          std::abs(rep->cell_slack[ci]) < 1e5) ? rep->cell_slack[ci] : 999.0;
+            double arr = (rep && ci < rep->cell_arrival.size()) ? rep->cell_arrival[ci] : 0.0;
+            double dly = (rep && ci < rep->cell_delay.size()) ? rep->cell_delay[ci] : 0.0;
+            double slw = (rep && ci < rep->cell_slew.size()) ? rep->cell_slew[ci] : 0.0;
+            double ld  = (rep && ci < rep->cell_load.size()) ? rep->cell_load[ci] : 0.0;
+            if (i > 0) oss << ",";
+            oss << "{\"id\":" << i << ",\"cell_id\":" << ci
+                << ",\"name\":\"" << json_escape(c.name) << "\""
+                << ",\"type\":\"" << json_escape(c.type_name) << "\""
+                << ",\"cat\":" << static_cast<int>(cat)
+                << ",\"vt\":\"" << cell_vt_class(c.type_name) << "\""
+                << ",\"x\":" << json_num(nx[i]) << ",\"y\":" << json_num(ny[i])
+                << ",\"w\":110,\"h\":62,\"level\":" << level[i]
+                << ",\"slack\":" << json_num(slk) << ",\"arrival\":" << json_num(arr)
+                << ",\"delay\":" << json_num(dly) << ",\"slew\":" << json_num(slw)
+                << ",\"load\":" << json_num(ld) << ",\"hidden_in\":0,\"hidden_out\":0,\"on_path\":false}";
+        }
+        oss << "],\"edges\":[";
+        for (size_t e = 0; e < edges.size(); ++e) {
+            if (e > 0) oss << ",";
+            oss << "{\"src\":" << edges[e].src << ",\"dst\":" << edges[e].dst
+                << ",\"net\":\"" << json_escape(edges[e].net) << "\",\"width\":1,\"on_path\":false}";
+        }
+        oss << "]}";
+        return oss.str();
+    }
+
+    // ---- Mode B: Design Vision Hierarchical Block Schematic (Ports + Submodules + Local Logic) ----
+    struct VNode {
+        std::string name;
+        std::string type;
+        std::string target_path;  // double-click dives into this instance path
+        std::string cluster_type; // non-empty for clustered repeated array blocks (click to expand)
+        uint8_t cat = 5;          // 0=comb, 1=seq, 2=macro, 3=in_port, 4=out_port, 5=hier_module, 6=hier_cluster
+        uint32_t width = 1;
+        uint32_t child_count = 0;
+        uint32_t cluster_count = 0;
+        uint32_t mapped_cells = 0;
+        double mapped_area = 0.0;
+        double slack = 999.0;
+        bool is_blackbox = false;
+        int fixed_col = -1;       // 0 for input ports, -2 for output ports, -1 for auto-layered middle
+    };
+    std::vector<VNode> vnodes;
+
+    // Mapping from HierEdge (kind, idx) -> schematic VNode index.
+    std::unordered_map<int, int> in_port_map;
+    std::unordered_map<int, int> out_port_map;
+    std::unordered_map<int, int> inst_map;
+    std::unordered_map<int, int> local_map;
+
+    if (hm) {
+        // 1. Add input and output ports of this module.
+        int ip_idx = 0, op_idx = 0;
+        for (const auto& p : hm->ports) {
+            if (p.dir == ir::PortDir::Input || p.dir == ir::PortDir::InOut) {
+                int nid = static_cast<int>(vnodes.size());
+                in_port_map[ip_idx++] = nid;
+                std::string pnm = p.width > 1 ? (p.name + "[" + std::to_string(p.width - 1) + ":0]") : p.name;
+                vnodes.push_back(VNode{pnm, "IN PORT", "", "", 3, p.width, 0, 0, 0, 0.0, 999.0, false, 0});
+            }
+            if (p.dir == ir::PortDir::Output || p.dir == ir::PortDir::InOut) {
+                int nid = static_cast<int>(vnodes.size());
+                out_port_map[op_idx++] = nid;
+                std::string pnm = p.width > 1 ? (p.name + "[" + std::to_string(p.width - 1) + ":0]") : p.name;
+                vnodes.push_back(VNode{pnm, "OUT PORT", "", "", 4, p.width, 0, 0, 0, 0.0, 999.0, false, -2});
+            }
+        }
+
+        // 2. Add child submodule instances (automatically clustering large homogeneous arrays > 12
+        // by original RTL module definition name `rtl_def_name`, so uniquified instances like
+        // C53_0..C53_711 collapse cleanly into a single `C53 [x712]` array block).
+        std::unordered_map<std::string, uint32_t> type_counts;
+        for (int ci : nd.children) {
+            const auto& ch = hier_nodes_[ci];
+            const std::string& def_nm = ch.rtl_def_name.empty() ? ch.module_name : ch.rtl_def_name;
+            type_counts[def_nm]++;
+        }
+
+        const bool auto_cluster = nd.children.size() > 36;
+        std::unordered_map<std::string, int> cluster_node_by_type;
+        std::unordered_map<std::string, uint32_t> expanded_count_by_type;
+
+        for (size_t i = 0; i < nd.children.size(); ++i) {
+            const auto& ch = hier_nodes_[nd.children[i]];
+            const std::string& def_nm = ch.rtl_def_name.empty() ? ch.module_name : ch.rtl_def_name;
+            const bool should_cluster = auto_cluster && type_counts[def_nm] > 12 &&
+                                        def_nm != expand_type;
+            if (should_cluster) {
+                auto it = cluster_node_by_type.find(def_nm);
+                int nid = -1;
+                if (it == cluster_node_by_type.end()) {
+                    nid = static_cast<int>(vnodes.size());
+                    cluster_node_by_type[def_nm] = nid;
+                    VNode vn;
+                    vn.name          = def_nm + " [x" + std::to_string(type_counts[def_nm]) + "]";
+                    vn.type          = def_nm;
+                    vn.target_path   = ch.path; // first instance for quick drill-down if desired
+                    vn.cluster_type  = def_nm;
+                    vn.cat           = 6;
+                    vn.cluster_count = type_counts[def_nm];
+                    vn.child_count   = static_cast<uint32_t>(ch.children.size());
+                    vn.is_blackbox   = ch.is_blackbox;
+                    vnodes.push_back(std::move(vn));
+                } else {
+                    nid = it->second;
+                }
+                auto& cn = vnodes[nid];
+                cn.mapped_cells += ch.mapped_cells;
+                cn.mapped_area  += ch.mapped_area;
+                cn.slack         = std::min(cn.slack, ch.worst_slack_ns);
+                inst_map[static_cast<int>(i)] = nid;
+            } else {
+                // When expanding a huge array type, cap individual boxes at 96 for crisp readability.
+                if (def_nm == expand_type && expanded_count_by_type[def_nm] >= 96) {
+                    auto it = cluster_node_by_type.find(def_nm + "__rest");
+                    int nid = -1;
+                    if (it == cluster_node_by_type.end()) {
+                        nid = static_cast<int>(vnodes.size());
+                        cluster_node_by_type[def_nm + "__rest"] = nid;
+                        uint32_t rem = type_counts[def_nm] - 96;
+                        VNode vn;
+                        vn.name          = def_nm + " (+" + std::to_string(rem) + " more)";
+                        vn.type          = def_nm;
+                        vn.target_path   = ch.path;
+                        vn.cluster_type  = def_nm;
+                        vn.cat           = 6;
+                        vn.cluster_count = rem;
+                        vnodes.push_back(std::move(vn));
+                    } else {
+                        nid = it->second;
+                    }
+                    vnodes[nid].mapped_cells += ch.mapped_cells;
+                    vnodes[nid].mapped_area  += ch.mapped_area;
+                    vnodes[nid].slack         = std::min(vnodes[nid].slack, ch.worst_slack_ns);
+                    inst_map[static_cast<int>(i)] = nid;
+                    continue;
+                }
+                expanded_count_by_type[def_nm]++;
+                int nid = static_cast<int>(vnodes.size());
+                VNode vn;
+                vn.name         = ch.inst_name;
+                vn.type         = def_nm;
+                vn.target_path  = ch.path;
+                vn.cat          = ch.is_blackbox ? 2 : 5;
+                vn.child_count  = static_cast<uint32_t>(ch.children.size());
+                vn.mapped_cells = ch.mapped_cells;
+                vn.mapped_area  = ch.mapped_area;
+                vn.slack        = ch.worst_slack_ns;
+                vn.is_blackbox  = ch.is_blackbox;
+                vnodes.push_back(std::move(vn));
+                inst_map[static_cast<int>(i)] = nid;
+            }
+        }
+
+        // 3. Add local RTL cells (individual gates for leaf/small modules, or compact glue block).
+        const bool show_local_individually =
+            (nd.children.empty() && hm->local_cells.size() <= 140) ||
+            (!nd.children.empty() && hm->local_cells.size() <= 10);
+        if (show_local_individually) {
+            for (size_t i = 0; i < hm->local_cells.size(); ++i) {
+                const auto& lc = hm->local_cells[i];
+                int nid = static_cast<int>(vnodes.size());
+                VNode vn;
+                vn.name  = lc.name;
+                vn.type  = lc.type_name;
+                vn.cat   = lc.cat;
+                vn.width = lc.width;
+                vn.slack = nd.worst_slack_ns;
+                vnodes.push_back(std::move(vn));
+                local_map[static_cast<int>(i)] = nid;
+            }
+        } else if (hm->total_local_cells > 0) {
+            int nid = static_cast<int>(vnodes.size());
+            VNode vn;
+            vn.name         = hm->local_seq_cells > 0 ? "local_regs_logic" : "local_glue";
+            vn.type         = hm->local_seq_cells > 0 ? "LOCAL REGS" : "GLUE LOGIC";
+            vn.cat          = hm->local_seq_cells > 0 ? 1 : 0;
+            vn.mapped_cells = static_cast<uint32_t>(nd.owned_mapped_cells.size());
+            vn.slack        = nd.worst_slack_ns;
+            vnodes.push_back(std::move(vn));
+            for (size_t i = 0; i < hm->local_cells.size(); ++i) {
+                local_map[static_cast<int>(i)] = nid;
+            }
+        }
+    }
+
+    // 4. Remap HierEdges to VNodes and deduplicate multi-bit bus connections.
+    struct VEdge {
+        int src = 0;
+        int dst = 0;
+        std::string net;
+        uint32_t width = 1;
+    };
+    std::vector<VEdge> vedges;
+    std::map<std::pair<int, int>, size_t> ve_map;
+    auto resolve_ep = [&](int kind, int eidx) -> int {
+        if (kind == 0) { auto it = in_port_map.find(eidx);  return it != in_port_map.end()  ? it->second : -1; }
+        if (kind == 1) { auto it = inst_map.find(eidx);     return it != inst_map.end()     ? it->second : -1; }
+        if (kind == 2) { auto it = local_map.find(eidx);    return it != local_map.end()    ? it->second : -1; }
+        if (kind == 3) { auto it = out_port_map.find(eidx); return it != out_port_map.end() ? it->second : -1; }
+        return -1;
+    };
+    if (hm) {
+        for (const auto& he : hm->edges) {
+            int u = resolve_ep(he.src_kind, he.src_idx);
+            int v = resolve_ep(he.dst_kind, he.dst_idx);
+            if (u < 0 || v < 0 || u == v) continue;
+            auto key = std::make_pair(u, v);
+            auto it = ve_map.find(key);
+            if (it != ve_map.end()) {
+                vedges[it->second].width = std::max(vedges[it->second].width, he.width);
+            } else {
+                ve_map[key] = vedges.size();
+                vedges.push_back(VEdge{u, v, he.net_name, he.width});
+            }
+        }
+    }
+
+    // 5. Left-to-right Sugiyama topological layering (input ports left, modules center, outputs right).
+    const size_t vn = vnodes.size();
+    std::vector<std::vector<int>> adj(vn), radj(vn);
+    std::vector<int> indeg(vn, 0);
+    for (const auto& e : vedges) {
+        // Keep input ports at rank 0 and output ports at max rank; ignore feedback edges into ports.
+        if (vnodes[e.dst].fixed_col == 0 || vnodes[e.src].fixed_col == -2) continue;
+        adj[e.src].push_back(e.dst);
+        radj[e.dst].push_back(e.src);
+        indeg[e.dst]++;
+    }
+    std::vector<int> level(vn, 1);
+    std::queue<int> q;
+    for (size_t i = 0; i < vn; ++i) {
+        if (vnodes[i].fixed_col == 0) level[i] = 0;
+        if (indeg[i] == 0) q.push(static_cast<int>(i));
+    }
+    while (!q.empty()) {
+        int u = q.front();
+        q.pop();
+        for (int v : adj[u]) {
+            if (vnodes[v].fixed_col != 0) {
+                level[v] = std::max(level[v], level[u] + 1);
+            }
+            if (--indeg[v] == 0) q.push(v);
+        }
+    }
+    // Ensure middle nodes start at column >= 1 if there are input ports, and output ports sit rightmost.
+    bool has_in_ports = !in_port_map.empty();
+    int max_mid = has_in_ports ? 1 : 0;
+    for (size_t i = 0; i < vn; ++i) {
+        if (vnodes[i].fixed_col == -1) {
+            if (has_in_ports && level[i] < 1) level[i] = 1;
+            max_mid = std::max(max_mid, level[i]);
+        }
+    }
+    int max_lvl = max_mid;
+    for (size_t i = 0; i < vn; ++i) {
+        if (vnodes[i].fixed_col == -2) {
+            level[i] = max_mid + 1;
+            max_lvl  = std::max(max_lvl, level[i]);
+        }
+    }
+
+    std::vector<std::vector<int>> layers(static_cast<size_t>(max_lvl) + 1);
+    for (size_t i = 0; i < vn; ++i) layers[static_cast<size_t>(level[i])].push_back(static_cast<int>(i));
+
+    // Barycenter crossing reduction on middle + output layers.
+    std::vector<double> order_pos(vn, 0.0);
+    auto update_pos = [&]() {
+        for (const auto& ly : layers) {
+            for (size_t r = 0; r < ly.size(); ++r) order_pos[ly[r]] = static_cast<double>(r);
+        }
+    };
+    update_pos();
+    for (int iter = 0; iter < 2; ++iter) {
+        for (size_t l = 1; l < layers.size(); ++l) {
+            if (layers[l].size() > 120) continue; // skip O(N log N) if giant flat layer
+            std::sort(layers[l].begin(), layers[l].end(), [&](int a, int b) {
+                auto bary = [&](int u) {
+                    if (radj[u].empty()) return order_pos[u];
+                    double s = 0.0;
+                    for (int p : radj[u]) s += order_pos[p];
+                    return s / static_cast<double>(radj[u].size());
+                };
+                return bary(a) < bary(b);
+            });
+            update_pos();
+        }
+    }
+
+    // Assign clean world coordinates with generous spacing for hierarchical module boxes.
+    const float col_pitch = 320.0f;
+    std::vector<float> nx(vn, 0.0f), ny(vn, 0.0f), nw(vn, 160.0f), nh(vn, 72.0f);
+    for (size_t i = 0; i < vn; ++i) {
+        if (vnodes[i].cat == 3 || vnodes[i].cat == 4) {
+            nw[i] = 68.0f; nh[i] = 28.0f;
+        } else if (vnodes[i].cat == 5 || vnodes[i].cat == 6) {
+            nw[i] = 236.0f; nh[i] = 96.0f;
+        } else if (vnodes[i].cat == 2) {
+            nw[i] = 196.0f; nh[i] = 84.0f;
+        } else {
+            nw[i] = 128.0f; nh[i] = 66.0f;
+        }
+    }
+    for (size_t l = 0; l < layers.size(); ++l) {
+        const auto& ly = layers[l];
+        // Wrap very tall middle columns (> 18 boxes) into tidy sub-columns so expanded arrays stay compact.
+        const size_t max_per_col = (l > 0 && l < layers.size() - 1 && ly.size() > 20) ? 16 : ly.size();
+        const size_t sub_cols = (ly.size() + std::max<size_t>(1, max_per_col) - 1) / std::max<size_t>(1, max_per_col);
+        for (size_t sc = 0; sc < sub_cols; ++sc) {
+            size_t b = sc * max_per_col;
+            size_t e = std::min(ly.size(), b + max_per_col);
+            float col_h = 0.0f;
+            for (size_t r = b; r < e; ++r) {
+                col_h += (vnodes[ly[r]].cat >= 5 ? 124.0f : (vnodes[ly[r]].cat == 3 || vnodes[ly[r]].cat == 4 ? 54.0f : 94.0f));
+            }
+            float y_cur = -col_h * 0.5f;
+            for (size_t r = b; r < e; ++r) {
+                int u = ly[r];
+                float pitch = (vnodes[u].cat >= 5 ? 124.0f : (vnodes[u].cat == 3 || vnodes[u].cat == 4 ? 54.0f : 94.0f));
+                nx[u] = static_cast<float>(l) * col_pitch + static_cast<float>(sc) * 240.0f - nw[u] * 0.5f;
+                ny[u] = y_cur + (pitch - nh[u]) * 0.5f;
+                y_cur += pitch;
+            }
+        }
+    }
+    // Shift layers after any multi-subcolumn expanded layer to avoid horizontal overlap.
+    float extra_x = 0.0f;
+    for (size_t l = 0; l < layers.size(); ++l) {
+        if (extra_x > 0.0f) {
+            for (int u : layers[l]) nx[u] += extra_x;
+        }
+        if (l > 0 && l < layers.size() - 1 && layers[l].size() > 20) {
+            size_t sub_cols = (layers[l].size() + 15) / 16;
+            if (sub_cols > 1) extra_x += static_cast<float>(sub_cols - 1) * 240.0f;
+        }
+    }
+
+    std::ostringstream oss;
+    std::string title = (nd.path.empty() ? nd.module_name : nd.path) + " : " + nd.module_name;
+    if (!expand_type.empty()) title += " (expanded " + expand_type + ")";
+    emit_header(oss, title, "rtl");
+    oss << "\"nodes\":[";
+    for (size_t i = 0; i < vn; ++i) {
+        const auto& v = vnodes[i];
+        if (i > 0) oss << ",";
+        oss << "{\"id\":" << i
+            << ",\"cell_id\":-1"
+            << ",\"name\":\"" << json_escape(v.name) << "\""
+            << ",\"type\":\"" << json_escape(v.type) << "\""
+            << ",\"cat\":" << static_cast<int>(v.cat)
+            << ",\"vt\":\"" << (v.cat >= 5 ? "HIER" : (v.cat >= 3 ? "PORT" : "RTL")) << "\""
+            << ",\"x\":" << json_num(nx[i])
+            << ",\"y\":" << json_num(ny[i])
+            << ",\"w\":" << json_num(nw[i])
+            << ",\"h\":" << json_num(nh[i])
+            << ",\"level\":" << level[i]
+            << ",\"width\":" << v.width
+            << ",\"target_path\":\"" << json_escape(v.target_path) << "\""
+            << ",\"cluster_type\":\"" << json_escape(v.cluster_type) << "\""
+            << ",\"cluster_count\":" << v.cluster_count
+            << ",\"child_count\":" << v.child_count
+            << ",\"mapped_cells\":" << v.mapped_cells
+            << ",\"mapped_area\":" << json_num(v.mapped_area)
+            << ",\"is_blackbox\":" << (v.is_blackbox ? "true" : "false")
+            << ",\"slack\":" << json_num(v.slack)
+            << ",\"arrival\":0,\"delay\":0,\"slew\":0,\"load\":0,\"hidden_in\":0,\"hidden_out\":0,\"on_path\":false}";
+    }
+    oss << "],\"edges\":[";
+    for (size_t e = 0; e < vedges.size(); ++e) {
+        if (e > 0) oss << ",";
+        oss << "{\"src\":" << vedges[e].src
+            << ",\"dst\":" << vedges[e].dst
+            << ",\"net\":\"" << json_escape(vedges[e].net) << "\""
+            << ",\"width\":" << vedges[e].width
+            << ",\"on_path\":false}";
     }
     oss << "]}";
     return oss.str();

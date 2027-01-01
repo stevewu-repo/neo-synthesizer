@@ -116,6 +116,7 @@ private:
     bool exit_requested_ = false;
 
     formal::GuidanceLog guidance_;
+    std::optional<gui::HierDesign> hier_snapshot_;
     std::optional<tech::LibertyLibrary> lib_;
     sta::TimingConstraints constraints_;
     std::optional<sta::StaReport> last_sta_;

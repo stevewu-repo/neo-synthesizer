@@ -108,11 +108,61 @@
   .stage-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 5px 6px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); }
   .stage-table td { padding: 4px 6px; border-bottom: 1px solid #182133; }
   .stage-table tr:hover { background: #1a2640; cursor: pointer; }
-  .hier-row { padding: 5px 10px; border-bottom: 1px solid #182133; }
+  .hier-row { padding: 5px 10px; border-bottom: 1px solid #182133; cursor: pointer; }
+  .hier-row:hover { background: #1a2640; }
   .hier-bar-bg { height: 5px; background: #1e293b; border-radius: 3px; margin-top: 3px; overflow: hidden; }
   .hier-bar { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
   .inspector-card { padding: 10px 12px; border-bottom: 1px solid var(--border); font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.5; }
   .hint { color: var(--muted); font-size: 11px; }
+
+  .side-tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); background: #0d1423; }
+  .side-tab {
+    border: none; border-radius: 0; background: transparent; color: var(--muted);
+    padding: 8px 6px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;
+    border-bottom: 2px solid transparent;
+  }
+  .side-tab:hover { background: #152036; color: var(--text); }
+  .side-tab.active { color: var(--accent); border-bottom-color: var(--accent); background: var(--panel); }
+
+  .tree-node {
+    display: flex; align-items: center; gap: 5px; padding: 5px 8px;
+    border-bottom: 1px solid #141d2e; cursor: pointer; font-family: ui-monospace, monospace; font-size: 11.5px;
+    user-select: none; white-space: nowrap; overflow: hidden;
+  }
+  .tree-node:hover { background: #1a2640; }
+  .tree-node.selected { background: #1e3a5f; border-left: 3px solid var(--accent); }
+  .tree-chev {
+    width: 14px; text-align: center; color: var(--muted); font-size: 10px; flex-shrink: 0;
+  }
+  .tree-chev:hover { color: #fff; }
+  .tree-ico {
+    width: 14px; height: 14px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 9px; font-weight: 800; flex-shrink: 0;
+  }
+  .tree-ico.top { background: #0e7490; color: #e0f2fe; }
+  .tree-ico.mod { background: #312e81; color: #c7d2fe; border: 1px solid #6366f1; }
+  .tree-ico.arr { background: #581c87; color: #f3e8ff; border: 1px solid #a855f7; }
+  .tree-ico.leaf { background: #064e3b; color: #a7f3d0; }
+  .tree-ico.bb { background: #78350f; color: #fde68a; }
+  .tree-lbl { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .tree-type { color: #7dd3fc; font-size: 10.5px; }
+  .tree-meta { margin-left: auto; color: var(--muted); font-size: 10px; flex-shrink: 0; padding-left: 6px; }
+  .slack-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
+  #hierBar {
+    position: absolute; top: 10px; left: 12px; right: 12px; display: none; align-items: center; gap: 6px;
+    background: rgba(15, 23, 42, 0.94); border: 1px solid var(--border); border-radius: 7px;
+    padding: 5px 10px; font-size: 12px; z-index: 12; flex-wrap: wrap;
+  }
+  .crumb {
+    color: #93c5fd; cursor: pointer; font-family: ui-monospace, monospace; font-size: 11.5px; font-weight: 600;
+    padding: 2px 5px; border-radius: 4px;
+  }
+  .crumb:hover { background: #1e3a5f; color: #fff; }
+  .crumb.current { color: #fff; background: #1d4ed8; }
+  .crumb-sep { color: var(--muted); font-size: 11px; }
+  #hierBar .hbar-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .mini-btn { padding: 3px 8px; font-size: 11px; border-radius: 5px; }
 </style>
 </head>
 <body>
@@ -129,6 +179,7 @@
     </div>
     <div class="spacer"></div>
     <div class="btn-group">
+      <button id="btnDesignView">Design View</button>
       <button id="btnSchematic" class="active">Schematic Cone</button>
       <button id="btnOverview">Full-Chip GPU Map</button>
     </div>
@@ -147,26 +198,52 @@
   </header>
 
   <aside id="leftPanel">
-    <div class="search-wrap">
-      <input id="searchInput" type="text" placeholder="Search cell or gate type (e.g. cmac, FA_X1)..."/>
+    <div class="side-tabs">
+      <button id="tabHier" class="side-tab active">Hierarchy</button>
+      <button id="tabTiming" class="side-tab">Timing Paths</button>
     </div>
-    <div id="searchResults" class="scroll" style="display:none; max-height:42%;"></div>
-    <div class="sec-title"><span>Endpoint Slack Histogram</span><span id="histMeta" class="hint"></span></div>
-    <canvas id="histCanvas"></canvas>
-    <div class="sec-title"><span>Path Group</span><span id="groupMeta" class="hint"></span></div>
-    <div style="padding:6px 10px; border-bottom:1px solid var(--border);">
-      <select id="groupSelect" style="width:100%; background:#0f172a; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:11px;">
-        <option value="ALL">All Path Groups</option>
-      </select>
+
+    <div id="hierPane" style="display:flex; flex-direction:column; flex:1; overflow:hidden;">
+      <div class="search-wrap">
+        <input id="hierFilterInput" type="text" placeholder="Filter modules or instances (e.g. C53, alu)..."/>
+      </div>
+      <div class="sec-title"><span>Design Hierarchy</span><span id="hierCountMeta" class="hint"></span></div>
+      <div id="hierTree" class="scroll"></div>
     </div>
-    <div class="sec-title"><span>Critical Timing Paths</span><span id="pathCount" class="hint"></span></div>
-    <div id="pathList" class="scroll"></div>
+
+    <div id="timingPane" style="display:none; flex-direction:column; flex:1; overflow:hidden;">
+      <div class="search-wrap">
+        <input id="searchInput" type="text" placeholder="Search cell or gate type (e.g. cmac, FA_X1)..."/>
+      </div>
+      <div id="searchResults" class="scroll" style="display:none; max-height:42%;"></div>
+      <div class="sec-title"><span>Endpoint Slack Histogram</span><span id="histMeta" class="hint"></span></div>
+      <canvas id="histCanvas"></canvas>
+      <div class="sec-title"><span>Path Group</span><span id="groupMeta" class="hint"></span></div>
+      <div style="padding:6px 10px; border-bottom:1px solid var(--border);">
+        <select id="groupSelect" style="width:100%; background:#0f172a; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:11px;">
+          <option value="ALL">All Path Groups</option>
+        </select>
+      </div>
+      <div class="sec-title"><span>Critical Timing Paths</span><span id="pathCount" class="hint"></span></div>
+      <div id="pathList" class="scroll"></div>
+    </div>
   </aside>
 
   <main id="viewport">
     <canvas id="glCanvas"></canvas>
     <canvas id="hudCanvas"></canvas>
     <div id="viewBanner">Loading design...</div>
+    <div id="hierBar">
+      <button id="btnHierUp" class="mini-btn" title="Pop up one hierarchy level (Backspace)">⬆ Up</button>
+      <div id="hierCrumbs" style="display:flex; align-items:center; gap:3px; flex-wrap:wrap;"></div>
+      <div class="hbar-right">
+        <button id="btnHierCollapse" class="mini-btn" style="display:none;">Collapse Array</button>
+        <div class="btn-group" id="hierViewToggle" style="display:none;">
+          <button id="btnHierRtl" class="mini-btn active">RTL Blocks</button>
+          <button id="btnHierMapped" class="mini-btn">Mapped Gates</button>
+        </div>
+      </div>
+    </div>
     <div id="legend"></div>
     <div id="tooltip"></div>
   </main>
@@ -176,7 +253,7 @@
     <div id="cellInspector" class="inspector-card" style="display:none;"></div>
     <div id="stageWrap" class="scroll" style="flex: 1.3;">
       <table class="stage-table">
-        <thead><tr><th>Cell / Type</th><th>Dly</th><th>Arr</th><th>Slew</th></tr></thead>
+        <thead id="stageHead"><tr><th>Cell / Type</th><th>Dly</th><th>Arr</th><th>Slew</th></tr></thead>
         <tbody id="stageBody"></tbody>
       </table>
     </div>
@@ -439,16 +516,42 @@
         float pS =  pR - 0.34;
         dBody = sdPortFlag(p, pL, pS, pR, 0.36);
         extraStroke = min(extraStroke, sdSegment(p, vec2(pR, 0.0), vec2(halfW, 0.0)));
-      } else {
-        // Primary Output Port (shapeId == 10): wire stub entering left + pentagon flag pointing right out
+      } else if (shapeId == 10) {
+        // Primary Output Port: wire stub entering left + pentagon flag pointing right out
         float pL = -halfW + 0.16;
         float pR =  halfW - 0.06;
         float pS =  pR - 0.34;
         dBody = sdPortFlag(p, pL, pS, pR, 0.36);
         extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, 0.0), vec2(pL, 0.0)));
+      } else if (shapeId == 11) {
+        // Hierarchical Module Block (Synopsys Design Vision style): double-framed box + header bar + pin stubs
+        float bxL = -halfW + 0.10;
+        float bxR =  halfW - 0.10;
+        dBody = sdBox(p, vec2(halfW - 0.10, 0.44)) - 0.03;
+        float dInner = abs(sdBox(p, vec2(halfW - 0.15, 0.39)) - 0.02);
+        extraStroke = min(extraStroke, dInner);
+        // Header divider line separating instance title from module body
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxL + 0.04, -0.15), vec2(bxR - 0.04, -0.15)));
+        // Left & right pin ticks
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, -0.22), vec2(bxL, -0.22)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.00), vec2(bxL,  0.00)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW,  0.22), vec2(bxL,  0.22)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxR,    -0.22), vec2(halfW, -0.22)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxR,     0.00), vec2(halfW,  0.00)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxR,     0.22), vec2(halfW,  0.22)));
+      } else {
+        // Module Array Stack (shapeId == 12): rear stacked card + foreground hierarchical block
+        float bxL = -halfW + 0.14;
+        float bxR =  halfW - 0.08;
+        float dBack = sdBox(p - vec2(-0.06, -0.05), vec2(halfW - 0.14, 0.39)) - 0.02;
+        dBody = sdBox(p - vec2(0.03, 0.03), vec2(halfW - 0.12, 0.40)) - 0.03;
+        extraStroke = min(extraStroke, abs(dBack));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxL + 0.02, -0.13), vec2(bxR - 0.03, -0.13)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(-halfW, 0.03), vec2(bxL - 0.03, 0.03)));
+        extraStroke = min(extraStroke, sdSegment(p, vec2(bxR,    0.03), vec2(halfW, 0.03)));
       }
 
-      // Output lead stub & optional inversion bubble (not needed for port flags which draw their own stub)
+      // Output lead stub & optional inversion bubble (not needed for port flags or module blocks)
       float bubbleR = 0.105;
       float dBubbleFill = 1.0;
       float dBubbleRing = 1.0;
@@ -463,9 +566,19 @@
         }
       }
 
-      float strokeW = onPath ? 0.042 : 0.026;
-      vec3 strokeCol = onPath ? vec3(1.0, 0.56, 0.20) : mix(vColor, vec3(0.92, 0.96, 1.0), 0.62);
+      float strokeW = onPath ? 0.042 : (shapeId >= 11 ? 0.024 : 0.026);
+      vec3 strokeCol = onPath ? vec3(1.0, 0.56, 0.20)
+                              : (shapeId == 11 ? vec3(0.42, 0.78, 1.0)
+                                               : (shapeId == 12 ? vec3(0.76, 0.56, 1.0)
+                                                                : mix(vColor, vec3(0.92, 0.96, 1.0), 0.62)));
       vec3 fillCol   = mix(vec3(0.06, 0.09, 0.16), vColor, 0.42);
+      if (shapeId == 11) {
+        fillCol = (p.y < -0.15) ? mix(vec3(0.11, 0.24, 0.46), vColor, 0.35)
+                                : mix(vec3(0.07, 0.11, 0.20), vColor, 0.24);
+      } else if (shapeId == 12) {
+        fillCol = (p.y < -0.13) ? mix(vec3(0.28, 0.14, 0.46), vColor, 0.32)
+                                : mix(vec3(0.10, 0.08, 0.22), vColor, 0.22);
+      }
       if (onPath) fillCol = mix(vec3(0.11, 0.12, 0.18), vColor, 0.55);
 
       float bodyFillA   = 1.0 - smoothstep(-px, px, dBody);
@@ -528,20 +641,24 @@
   const rectProg = createProgram(rectVS, rectFS);
   const lineProg = createProgram(lineVS, lineFS);
 
-  // Classify Liberty cell type name -> IEEE schematic symbol shape + inversion bubble
+  // Classify Liberty / RTL / Hierarchical block -> WebGL2 SDF schematic symbol shape
   function classifyGateShape(typeName, cat, onPath) {
-    const u = (typeName || '').toUpperCase().replace(/^SC28_/, '').replace(/^\$_/, '');
+    const u = (typeName || '').toUpperCase().replace(/^SC28_/, '').replace(/^\$_/, '').replace(/^\$/, '');
     let shape = 6; // default compound box
     let bubble = false;
-    if (cat === 3 || u === 'IN PORT') {
+    if (cat === 5) {
+      shape = 11; bubble = false; // Hierarchical module block
+    } else if (cat === 6) {
+      shape = 12; bubble = false; // Module array cluster stack
+    } else if (cat === 3 || u === 'IN PORT') {
       shape = 9; bubble = false;
     } else if (cat === 4 || u === 'OUT PORT') {
       shape = 10; bubble = false;
     } else if (cat === 2 || u.includes('FAKERAM') || u.includes('SRAM')) {
       shape = 8; bubble = false;
-    } else if (cat === 1 || /^(DFF|SDFF|ADFF|DFQ|DFK|DFC|DFN|LHQ|LATCH|DLH|CLKGATE|CKLNQ|ICG)/.test(u)) {
+    } else if (cat === 1 || /^(DFF|SDFF|ADFF|DFQ|DFK|DFC|DFN|LHQ|LATCH|DLH|DLL|CLKGATE|CKLNQ|ICG|ALWAYS_FF|SEQ)/.test(u)) {
       shape = 5; bubble = false;
-    } else if (/^(FA|HA|FADD|HADD|ADDH|ADDF)/.test(u)) {
+    } else if (/^(FA|HA|FADD|HADD|ADDH|ADDF|ADD|SUB|MUL|EQ|NE|LT|LE|GT|GE)/.test(u)) {
       shape = 7; bubble = false;
     } else if (/^(XNOR|XNR)/.test(u)) {
       shape = 2; bubble = true;
@@ -553,13 +670,13 @@
       shape = 0; bubble = false;
     } else if (/^(NOR|NR[0-9])/.test(u)) {
       shape = 1; bubble = true;
-    } else if (/^(OR[0-9]|OR_)/.test(u)) {
+    } else if (/^(OR$|OR[0-9]|OR_)/.test(u)) {
       shape = 1; bubble = false;
-    } else if (/^(INV|CKND|NOT)/.test(u)) {
+    } else if (/^(INV|CKND|NOT|LOGICNOT)/.test(u)) {
       shape = 3; bubble = true;
     } else if (/^(BUF|CKBD|DEL|TIE)/.test(u)) {
       shape = 3; bubble = false;
-    } else if (/^(MUX|MX)/.test(u)) {
+    } else if (/^(MUX|MX|PMUX)/.test(u)) {
       shape = 4; bubble = (u.includes('N') && !u.includes('MUX2_'));
     } else if (/^(AOI|OAI|MAOI|MOAI|IAO|IOA)/.test(u)) {
       shape = 6; bubble = true;
@@ -609,7 +726,7 @@
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
   const state = {
-    mode: 'schematic',
+    mode: 'design',        // 'design' | 'schematic' | 'overview'
     colorMode: 'slack',
     depth: 2,
     summary: null,
@@ -619,6 +736,13 @@
     coneMode: 'path',
     coneCellName: '',
     cone: { title: '', nodes: [], edges: [] },
+    hierPath: '',
+    hierExpandType: '',
+    hierViewMode: 'auto',  // 'auto' | 'rtl' | 'mapped'
+    hierData: null,
+    hierExpanded: new Set(['']),
+    hierCache: new Map(),
+    busLabels: [],
     stubHits: [],
     hoverStub: null,
     overviewMeta: null,
@@ -634,6 +758,10 @@
     fpsFrames: 0,
     fpsLast: performance.now(),
   };
+
+  function isSchematicLike() {
+    return state.mode === 'schematic' || state.mode === 'design';
+  }
 
   function colorModeInt() {
     return state.colorMode === 'type' ? 1 : (state.colorMode === 'hier' ? 2 : 0);
@@ -726,14 +854,20 @@
     gl.bufferData(gl.ARRAY_BUFFER, shapeData, gl.DYNAMIC_DRAW);
     state.instCount = nodes.length;
 
-    // Distribute multiple incoming wires vertically across a gate's left pin stubs
+    // Distribute multiple incoming wires vertically across a gate/module's left pin stubs
     const inCount = new Array(nodes.length).fill(0);
     const inIdx   = new Array(nodes.length).fill(0);
     for (const e of edges) { if (nodes[e.dst]) inCount[e.dst]++; }
 
     const lineFloats = [];
+    state.busLabels = [];
     const pushSeg = (x1, y1, x2, y2, r, g, b) => {
       lineFloats.push(x1, y1, r, g, b, x2, y2, r, g, b);
+    };
+    const pushOrth = (x1, y1, midX, y2, x2, r, g, b) => {
+      pushSeg(x1, y1, midX, y1, r, g, b);
+      pushSeg(midX, y1, midX, y2, r, g, b);
+      pushSeg(midX, y2, x2, y2, r, g, b);
     };
     const ordered = [...edges].sort((a, b) => (a.on_path ? 1 : 0) - (b.on_path ? 1 : 0));
     for (const e of ordered) {
@@ -741,16 +875,21 @@
       if (!u || !v) continue;
       const k = inIdx[e.dst]++;
       const tot = Math.max(1, inCount[e.dst]);
-      const pinFrac = tot === 1 ? 0.5 : (0.28 + 0.44 * (k / (tot - 1)));
+      const pinFrac = tot === 1 ? 0.5 : (0.24 + 0.56 * (k / (tot - 1)));
       const x1 = u.x + u.w, y1 = u.y + u.h * 0.5;
       const x2 = v.x,       y2 = v.y + v.h * pinFrac;
-      const midX = x1 + (x2 - x1) * (0.45 + 0.10 * ((k % 3) - 1));
-      const r = e.on_path ? 0.99 : 0.30;
-      const g = e.on_path ? 0.46 : 0.44;
-      const b = e.on_path ? 0.18 : 0.62;
-      pushSeg(x1, y1, midX, y1, r, g, b);
-      pushSeg(midX, y1, midX, y2, r, g, b);
-      pushSeg(midX, y2, x2, y2, r, g, b);
+      const midX = x1 + (x2 - x1) * (0.45 + 0.08 * ((k % 5) - 2));
+      const isBus = (e.width || 1) > 1;
+      const r = e.on_path ? 0.99 : (isBus ? 0.24 : 0.30);
+      const g = e.on_path ? 0.46 : (isBus ? 0.72 : 0.44);
+      const b = e.on_path ? 0.18 : (isBus ? 0.96 : 0.62);
+      pushOrth(x1, y1, midX, y2, x2, r, g, b);
+      if (isBus) {
+        // Bold 3-line bundle for multi-bit EDA buses
+        pushOrth(x1, y1 - 1.4, midX - 1.4, y2 - 1.4, x2, r * 0.85, g * 0.85, b);
+        pushOrth(x1, y1 + 1.4, midX + 1.4, y2 + 1.4, x2, r * 0.85, g * 0.85, b);
+        state.busLabels.push({ x: (x1 + midX) * 0.5, y: y1, width: e.width, net: e.net || '' });
+      }
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, lineVBO);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineFloats), gl.DYNAMIC_DRAW);
@@ -759,6 +898,14 @@
 
   function updateLegend() {
     const leg = document.getElementById('legend');
+    if (state.mode === 'design') {
+      leg.innerHTML =
+        '<span><i class="swatch" style="background:#38bdf8"></i>Submodule Block (dbl-click to push in)</span>' +
+        '<span><i class="swatch" style="background:#a855f7"></i>Module Array [×N]</span>' +
+        '<span><i class="swatch" style="background:#0fc7d9"></i>Module Port / Bus</span>' +
+        '<span><i class="swatch" style="background:#945ceb"></i>Sequential / Regs</span>';
+      return;
+    }
     if (state.colorMode === 'type') {
       leg.innerHTML =
         '<span><i class="swatch" style="background:#2485d9"></i>Combinational</span>' +
@@ -806,26 +953,81 @@
           hud.fillText(label.slice(0, Math.floor((rw - 10) / 6.7)), tl.x + 6, tl.y + 13);
         }
       }
-    } else if (state.mode === 'schematic') {
+    } else if (isSchematicLike()) {
       state.stubHits = [];
       const zoom = state.cam.scaleX;
-      if (zoom > 0.30) {
+      // Draw EDA bus-width slash ticks (e.g. /65, /130) on multi-bit wires in Design View
+      if (state.mode === 'design' && state.busLabels.length && zoom > 0.32) {
+        hud.save();
+        const bfs = Math.min(10.5, Math.max(8, Math.floor(9.5 * zoom)));
+        hud.font = `700 ${bfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        for (const bl of state.busLabels) {
+          const sp = worldToScreen(bl.x, bl.y);
+          if (sp.x < -30 || sp.y < -20 || sp.x > w + 30 || sp.y > h + 20) continue;
+          hud.strokeStyle = '#7dd3fc';
+          hud.lineWidth = 1.4;
+          hud.beginPath();
+          hud.moveTo(sp.x - 4, sp.y + 5);
+          hud.lineTo(sp.x + 4, sp.y - 5);
+          hud.stroke();
+          const txt = String(bl.width);
+          const tw = hud.measureText(txt).width + 6;
+          hud.fillStyle = 'rgba(7, 11, 19, 0.85)';
+          hud.fillRect(sp.x - tw * 0.5, sp.y - bfs - 6, tw, bfs + 3);
+          hud.fillStyle = '#7dd3fc';
+          hud.textAlign = 'center';
+          hud.fillText(txt, sp.x, sp.y - 5);
+        }
+        hud.restore();
+      }
+      if (zoom > 0.22) {
         hud.save();
         hud.shadowColor = 'rgba(7, 11, 19, 0.92)';
         hud.shadowBlur = 4;
         for (const n of state.cone.nodes) {
           const tl = worldToScreen(n.x, n.y);
           const rw = n.w * zoom, rh = n.h * zoom;
-          if (tl.x + rw + 80 < 0 || tl.y + rh + 24 < 0 || tl.x - 80 > w || tl.y - 24 > h) continue;
+          if (tl.x + rw + 120 < 0 || tl.y + rh + 24 < 0 || tl.x - 120 > w || tl.y - 24 > h) continue;
           const fs = Math.min(12.5, Math.max(8, Math.floor(10.5 * zoom)));
           hud.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
           hud.fillStyle = '#f8fafc';
           hud.textAlign = 'center';
           const isPort = (n._shapeId === 9 || n._shapeId === 10);
+          const isHierBlock = (n._shapeId === 11 || n._shapeId === 12);
           const xFrac = isPort ? 0.43 : (n._shapeId === 3 ? 0.38 : (n._hasBubble ? 0.42 : 0.48));
           const cx = tl.x + rw * xFrac;
           const cy = tl.y + rh * 0.56;
-          if (isPort) {
+          if (isHierBlock) {
+            const hfs = Math.min(13, Math.max(8.5, Math.floor(11.5 * zoom)));
+            const maxChars = Math.max(6, Math.floor((rw * 0.80) / (hfs * 0.60)));
+            hud.font = `700 ${hfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            hud.fillStyle = '#f8fafc';
+            hud.textAlign = 'center';
+            hud.fillText(n.name.slice(0, maxChars), tl.x + rw * 0.5, tl.y + rh * 0.24);
+            if (zoom > 0.30) {
+              const tfs = Math.min(11.5, Math.max(8, Math.floor(10 * zoom)));
+              hud.font = `600 ${tfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+              hud.fillStyle = n._shapeId === 12 ? '#e9d5ff' : '#7dd3fc';
+              const typeStr = (': ' + n.type).slice(0, maxChars + 2);
+              hud.fillText(typeStr, tl.x + rw * 0.5, tl.y + rh * 0.56);
+            }
+            if (zoom > 0.38) {
+              const mfs = Math.min(10, Math.max(7.5, Math.floor(8.8 * zoom)));
+              hud.font = `500 ${mfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+              hud.fillStyle = '#94a3b8';
+              let meta = '';
+              if (n._shapeId === 12) {
+                meta = `${n.cluster_count.toLocaleString()} insts · dbl-click expand`;
+              } else {
+                const parts = [];
+                if (n.child_count > 0) parts.push(`${n.child_count.toLocaleString()} sub`);
+                if (n.mapped_cells > 0) parts.push(`${n.mapped_cells.toLocaleString()} cells`);
+                if (n.slack < 500) parts.push(`${n.slack >= 0 ? '+' : ''}${n.slack.toFixed(2)}ns`);
+                meta = parts.length ? parts.join(' · ') : (n.is_blackbox ? 'blackbox macro' : 'dbl-click ↘');
+              }
+              hud.fillText(meta.slice(0, Math.max(8, Math.floor((rw * 0.84) / (mfs * 0.58)))), tl.x + rw * 0.5, tl.y + rh * 0.81);
+            }
+          } else if (isPort) {
             const pfs = Math.min(10.5, Math.max(7, Math.floor(8.5 * zoom)));
             hud.font = `700 ${pfs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
             hud.fillStyle = '#f8fafc';
@@ -944,7 +1146,7 @@
     gl.clear(gl.COLOR_BUFFER_BIT);
     const vw = glCanvas.clientWidth, vh = glCanvas.clientHeight;
 
-    if (state.mode === 'schematic' && state.lineVertCount > 0) {
+    if (isSchematicLike() && state.lineVertCount > 0) {
       gl.useProgram(lineProg);
       gl.uniform2f(gl.getUniformLocation(lineProg, 'uPan'), state.cam.panX, state.cam.panY);
       gl.uniform2f(gl.getUniformLocation(lineProg, 'uScale'), state.cam.scaleX, state.cam.scaleY);
@@ -959,7 +1161,7 @@
       gl.uniform2f(gl.getUniformLocation(rectProg, 'uScale'), state.cam.scaleX, state.cam.scaleY);
       gl.uniform2f(gl.getUniformLocation(rectProg, 'uViewport'), vw, vh);
       gl.uniform1i(gl.getUniformLocation(rectProg, 'uColorMode'), colorModeInt());
-      gl.uniform1i(gl.getUniformLocation(rectProg, 'uUseShapes'), state.mode === 'schematic' ? 1 : 0);
+      gl.uniform1i(gl.getUniformLocation(rectProg, 'uUseShapes'), isSchematicLike() ? 1 : 0);
       gl.bindVertexArray(rectVAO);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, state.instCount);
     }
@@ -970,7 +1172,7 @@
     const now = performance.now();
     if (now - state.fpsLast > 600) {
       const fps = Math.round((state.fpsFrames * 1000) / (now - state.fpsLast));
-      const kind = state.mode === 'schematic' ? 'IEEE gates' : 'quads';
+      const kind = state.mode === 'design' ? 'blocks' : (state.mode === 'schematic' ? 'IEEE gates' : 'quads');
       document.getElementById('gpuTag').textContent = `WebGL2 · ${state.instCount.toLocaleString()} ${kind} · ${fps} FPS`;
       state.fpsFrames = 0;
       state.fpsLast = now;
@@ -1004,6 +1206,8 @@
   }
 
   function renderStageTable(pathObj) {
+    document.getElementById('inspTitle').textContent = 'Path Stages & Cell Inspector';
+    document.getElementById('stageHead').innerHTML = '<tr><th>Cell / Type</th><th>Dly</th><th>Arr</th><th>Slew</th></tr>';
     const tbody = document.getElementById('stageBody');
     tbody.innerHTML = '';
     if (!pathObj) return;
@@ -1019,10 +1223,51 @@
     }
   }
 
+  function renderPortTable(ports, modLabel) {
+    document.getElementById('inspTitle').textContent = `Module Ports (${modLabel || 'Top'})`;
+    document.getElementById('stageHead').innerHTML = '<tr><th>Port</th><th>Dir</th><th>Width</th></tr>';
+    const tbody = document.getElementById('stageBody');
+    tbody.innerHTML = '';
+    for (const p of (ports || [])) {
+      const tr = document.createElement('tr');
+      const dCol = p.dir === 'in' ? '#38bdf8' : (p.dir === 'out' ? '#10b981' : '#f59e0b');
+      tr.innerHTML =
+        `<td style="color:#e5edf8;font-weight:600">${p.name}</td>` +
+        `<td style="color:${dCol};font-weight:700;text-transform:uppercase">${p.dir}</td>` +
+        `<td style="color:#a78bfa">${p.width > 1 ? `[${p.width - 1}:0]` : '1b'}</td>`;
+      tbody.appendChild(tr);
+    }
+  }
+
   function showCellInspector(node) {
     const el = document.getElementById('cellInspector');
     el.style.display = 'block';
     const sTxt = node.slack > 500 ? 'N/A' : node.slack.toFixed(4) + ' ns';
+    if (node.cat === 5 || node.cat === 6) {
+      const isCluster = node.cat === 6;
+      const areaTxt = node.mapped_area > 0 ? `${Math.round(node.mapped_area).toLocaleString()} µm²` : '—';
+      el.innerHTML =
+        `<div style="color:${isCluster ? '#c084fc' : '#38bdf8'};font-weight:700">${isCluster ? 'MODULE ARRAY' : 'SUBMODULE'} : ${node.type}</div>` +
+        `<div style="color:#e5edf8;word-break:break-all;margin:2px 0">${node.target_path || node.name}</div>` +
+        `<div>` +
+          (isCluster ? `Instances: <b>${(node.cluster_count||0).toLocaleString()}</b> · ` : `Submodules: <b>${(node.child_count||0).toLocaleString()}</b> · `) +
+          `Mapped: <b>${(node.mapped_cells||0).toLocaleString()}</b> · Area: <b>${areaTxt}</b>` +
+        `</div>` +
+        `<div>Worst Slack: <b class="${node.slack < 0 ? 'viol' : 'ok'}">${sTxt}</b></div>` +
+        `<div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap">` +
+          (isCluster ? `<button id="btnExpCluster">Expand ${node.cluster_type} Instances</button>` : '') +
+          (node.target_path && !node.is_blackbox ? `<button id="btnPushMod">${isCluster ? 'Open Sample Instance ↘' : 'Push Into Module ↘'}</button>` : '') +
+          (node.target_path && (node.mapped_cells || 0) > 0 ? `<button id="btnModMapped">View Mapped Gates</button>` : '') +
+        `</div>`;
+      const bExp = document.getElementById('btnExpCluster');
+      if (bExp) bExp.onclick = () => loadHierView(state.hierPath, node.cluster_type, 'rtl');
+      const bPush = document.getElementById('btnPushMod');
+      if (bPush) bPush.onclick = () => loadHierView(node.target_path, '', 'auto');
+      const bMap = document.getElementById('btnModMapped');
+      if (bMap) bMap.onclick = () => loadHierView(node.target_path, '', 'mapped');
+      return;
+    }
+
     const isPort = node.cell_id < 0 || node.cat === 3 || node.cat === 4;
     const expBtns = (!isPort && ((node.hidden_in || 0) > 0 || (node.hidden_out || 0) > 0))
       ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">` +
@@ -1034,7 +1279,7 @@
       `<div style="color:#38bdf8;font-weight:700">${node.type} <span style="color:#94a3b8">[${node.vt || ''}]</span></div>` +
       `<div style="color:#e5edf8;word-break:break-all;margin:2px 0">${node.name}</div>` +
       `<div>Slack: <b class="${node.slack < 0 ? 'viol' : 'ok'}">${sTxt}</b> · Arr: <b>${(node.arrival||0).toFixed(4)} ns</b></div>` +
-      (isPort ? `<div class="hint" style="margin-top:4px">Top-level primary module port</div>`
+      (isPort ? `<div class="hint" style="margin-top:4px">${node.vt === 'PORT' ? 'Module interface port' : 'RTL behavioral / logic block'}</div>`
               : `<div>Delay: <b>${((node.delay||0)*1000).toFixed(1)} ps</b> · Slew: <b>${((node.slew||0)*1000).toFixed(1)} ps</b> · Load: <b>${((node.load||0)*1000).toFixed(1)} fF</b></div>` +
                 expBtns +
                 `<div style="margin-top:6px"><button id="btnCenterCone">Center Schematic Cone on Cell</button></div>`);
@@ -1046,10 +1291,9 @@
     if (bOut) bOut.onclick = () => expandCellStub(node.cell_id, 'out');
   }
 
-  // Give each gate classic IEEE/ANSI symbol proportions centered on its Sugiyama slot
-  function normalizeConeSymbols(cone) {
+  // Give each gate/module classic EDA symbol proportions centered on its Sugiyama slot
+  function normalizeConeSymbols(cone, preserveHierBoxes = false) {
     if (!cone || !cone.nodes) return;
-    // [width, height] per shapeId inside the 230x88 schematic grid cell
     const dims = {
       0: [110, 62], // AND / NAND
       1: [110, 62], // OR / NOR
@@ -1058,24 +1302,265 @@
       4: [88,  64], // MUX
       5: [94,  66], // DFF / SEQ
       6: [114, 62], // AOI / OAI / AO / OA
-      7: [108, 64], // FA / HA
-      8: [152, 68], // SRAM / Macro
-      9: [64,  28], // Primary Input Port (compact EDA flag)
-      10:[64,  28], // Primary Output Port (compact EDA flag)
+      7: [108, 64], // FA / HA / ADD / MUL
+      8: [164, 72], // SRAM / Macro
+      9: [64,  28], // Primary Input Port
+      10:[64,  28], // Primary Output Port
+      11:[236, 96], // Hierarchical Module Block
+      12:[236, 96], // Module Array Cluster Stack
     };
     for (const n of cone.nodes) {
       const bits = classifyGateShape(n.type, n.cat, n.on_path);
       const sid = bits & 15;
-      const [sw, sh] = dims[sid] || [110, 62];
-      const cx = n.x + n.w * 0.5;
-      const cy = n.y + n.h * 0.5;
-      n.x = cx - sw * 0.5;
-      n.y = cy - sh * 0.5;
-      n.w = sw;
-      n.h = sh;
+      if (!preserveHierBoxes || (sid !== 11 && sid !== 12)) {
+        const [sw, sh] = dims[sid] || [110, 62];
+        const cx = n.x + n.w * 0.5;
+        const cy = n.y + n.h * 0.5;
+        n.x = cx - sw * 0.5;
+        n.y = cy - sh * 0.5;
+        n.w = sw;
+        n.h = sh;
+      }
       n._shapeId = sid;
       n._hasBubble = (bits & 16) !== 0;
     }
+  }
+
+  function clearHoverUI() {
+    state.hoverNode = null;
+    state.hoverStub = null;
+    glCanvas.style.cursor = '';
+    document.getElementById('tooltip').style.display = 'none';
+  }
+
+  function setModeButtons(mode) {
+    clearHoverUI();
+    document.getElementById('btnDesignView').classList.toggle('active', mode === 'design');
+    document.getElementById('btnSchematic').classList.toggle('active', mode === 'schematic');
+    document.getElementById('btnOverview').classList.toggle('active', mode === 'overview');
+    document.getElementById('hierBar').style.display = (mode === 'design') ? 'flex' : 'none';
+    document.getElementById('viewBanner').style.display = (mode === 'design') ? 'none' : 'block';
+  }
+
+  function setLeftTab(tab) {
+    const isH = (tab === 'hier');
+    document.getElementById('tabHier').classList.toggle('active', isH);
+    document.getElementById('tabTiming').classList.toggle('active', !isH);
+    document.getElementById('hierPane').style.display = isH ? 'flex' : 'none';
+    document.getElementById('timingPane').style.display = isH ? 'none' : 'flex';
+    if (!isH && state.summary) drawHistogram(state.summary.histogram);
+  }
+
+  async function fetchHierNode(path) {
+    if (state.hierCache.has(path)) return state.hierCache.get(path);
+    const res = await fetch(`/api/hierarchy?path=${encodeURIComponent(path)}`);
+    const data = await res.json();
+    state.hierCache.set(path, data);
+    return data;
+  }
+
+  function slackDotColor(s) {
+    if (s > 500) return '#475569';
+    if (s < 0) return '#ef4444';
+    if (s < 0.05) return '#f59e0b';
+    return '#10b981';
+  }
+
+  async function renderHierTree(filterStr = '') {
+    const box = document.getElementById('hierTree');
+    box.innerHTML = '';
+    if (filterStr) {
+      const res = await fetch(`/api/hierarchy?filter=${encodeURIComponent(filterStr)}`);
+      const data = await res.json();
+      const hits = data.matches || [];
+      if (!hits.length) {
+        box.innerHTML = '<div class="search-item hint">No matching modules or instances</div>';
+        return;
+      }
+      for (const m of hits) {
+        const row = document.createElement('div');
+        row.className = 'tree-node' + (m.path === state.hierPath ? ' selected' : '');
+        const icoCls = m.path === '' ? 'top' : (m.child_count > 0 ? 'mod' : 'leaf');
+        row.innerHTML =
+          `<span class="tree-ico ${icoCls}">${m.child_count > 0 ? 'M' : 'L'}</span>` +
+          `<span class="tree-lbl" title="${m.path || m.module_name}">${m.inst_name} <span class="tree-type">: ${m.module_name}</span></span>` +
+          `<span class="tree-meta">${m.mapped_cells ? m.mapped_cells.toLocaleString() : ''}</span>` +
+          `<span class="slack-dot" style="background:${slackDotColor(m.worst_slack_ns)}"></span>`;
+        row.onclick = () => loadHierView(m.path, '', 'auto');
+        box.appendChild(row);
+      }
+      return;
+    }
+
+    const rootData = await fetchHierNode('');
+    if (!rootData || !rootData.found) {
+      box.innerHTML = '<div class="search-item hint">No hierarchy loaded</div>';
+      return;
+    }
+    document.getElementById('hierCountMeta').textContent =
+      `${rootData.total_modules} mod · ${rootData.total_instances.toLocaleString()} inst`;
+
+    const appendNodeRow = async (nodeObj, depth) => {
+      const row = document.createElement('div');
+      row.className = 'tree-node' + (nodeObj.path === state.hierPath ? ' selected' : '');
+      row.style.paddingLeft = (8 + depth * 14) + 'px';
+      const hasKids = (nodeObj.child_count || 0) > 0;
+      const isExp = state.hierExpanded.has(nodeObj.path);
+      const icoCls = nodeObj.path === '' ? 'top' : (nodeObj.is_blackbox ? 'bb' : (hasKids ? 'mod' : 'leaf'));
+      const icoTxt = nodeObj.path === '' ? 'T' : (nodeObj.is_blackbox ? 'B' : (hasKids ? 'M' : 'L'));
+      const meta = nodeObj.mapped_cells > 0
+        ? nodeObj.mapped_cells.toLocaleString()
+        : (hasKids ? `${nodeObj.child_count} sub` : '');
+
+      const chev = document.createElement('span');
+      chev.className = 'tree-chev';
+      chev.textContent = hasKids ? (isExp ? '▾' : '▸') : '';
+      chev.onclick = async (ev) => {
+        ev.stopPropagation();
+        if (!hasKids) return;
+        if (state.hierExpanded.has(nodeObj.path)) state.hierExpanded.delete(nodeObj.path);
+        else { state.hierExpanded.add(nodeObj.path); await fetchHierNode(nodeObj.path); }
+        renderHierTree();
+      };
+
+      row.appendChild(chev);
+      const body = document.createElement('span');
+      body.style.display = 'contents';
+      body.innerHTML =
+        `<span class="tree-ico ${icoCls}">${icoTxt}</span>` +
+        `<span class="tree-lbl" title="${nodeObj.path || nodeObj.module_name}">${nodeObj.inst_name} <span class="tree-type">: ${nodeObj.rtl_def_name || nodeObj.module_name}</span></span>` +
+        `<span class="tree-meta">${meta}</span>` +
+        `<span class="slack-dot" style="background:${slackDotColor(nodeObj.worst_slack_ns)}"></span>`;
+      row.appendChild(body);
+      row.onclick = () => loadHierView(nodeObj.path, '', 'auto');
+      box.appendChild(row);
+
+      if (hasKids && isExp) {
+        const sub = await fetchHierNode(nodeObj.path);
+        if (sub.grouped) {
+          for (const g of (sub.groups || [])) {
+            const gKey = `${nodeObj.path}::grp::${g.module_name}`;
+            const gExp = state.hierExpanded.has(gKey);
+            const gRow = document.createElement('div');
+            gRow.className = 'tree-node';
+            gRow.style.paddingLeft = (8 + (depth + 1) * 14) + 'px';
+            const gChev = document.createElement('span');
+            gChev.className = 'tree-chev';
+            gChev.textContent = gExp ? '▾' : '▸';
+            gChev.onclick = (ev) => {
+              ev.stopPropagation();
+              if (state.hierExpanded.has(gKey)) state.hierExpanded.delete(gKey);
+              else state.hierExpanded.add(gKey);
+              renderHierTree();
+            };
+            gRow.appendChild(gChev);
+            const gb = document.createElement('span');
+            gb.style.display = 'contents';
+            gb.innerHTML =
+              `<span class="tree-ico arr">×</span>` +
+              `<span class="tree-lbl">${g.module_name} <span class="tree-type">[×${g.count.toLocaleString()}]</span></span>` +
+              `<span class="tree-meta">${g.mapped_cells ? g.mapped_cells.toLocaleString() : ''}</span>` +
+              `<span class="slack-dot" style="background:${slackDotColor(g.worst_slack_ns)}"></span>`;
+            gRow.appendChild(gb);
+            gRow.onclick = () => loadHierView(nodeObj.path, g.module_name, 'rtl');
+            box.appendChild(gRow);
+
+            if (gExp) {
+              for (const s of (g.samples || [])) {
+                await appendNodeRow(s, depth + 2);
+              }
+              if (g.count > (g.samples || []).length) {
+                const more = document.createElement('div');
+                more.className = 'tree-node hint';
+                more.style.paddingLeft = (22 + (depth + 2) * 14) + 'px';
+                more.textContent = `… +${(g.count - g.samples.length).toLocaleString()} more (use Filter above)`;
+                box.appendChild(more);
+              }
+            }
+          }
+        } else {
+          for (const ch of (sub.children || [])) {
+            await appendNodeRow(ch, depth + 1);
+          }
+        }
+      }
+    };
+
+    await appendNodeRow(rootData.node, 0);
+  }
+
+  function renderBreadcrumb(crumbs, activeView, hasMapped) {
+    const cbox = document.getElementById('hierCrumbs');
+    cbox.innerHTML = '';
+    const arr = crumbs || [];
+    for (let i = 0; i < arr.length; i++) {
+      if (i > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'crumb-sep';
+        sep.textContent = '›';
+        cbox.appendChild(sep);
+      }
+      const sp = document.createElement('span');
+      sp.className = 'crumb' + (i === arr.length - 1 ? ' current' : '');
+      sp.textContent = i === 0 ? arr[i].module_name : `${arr[i].inst_name} (${arr[i].module_name})`;
+      sp.onclick = () => loadHierView(arr[i].path, '', 'auto');
+      cbox.appendChild(sp);
+    }
+    document.getElementById('btnHierUp').disabled = arr.length <= 1;
+    document.getElementById('btnHierCollapse').style.display = state.hierExpandType ? 'inline-block' : 'none';
+    const tog = document.getElementById('hierViewToggle');
+    tog.style.display = hasMapped ? 'inline-flex' : 'none';
+    document.getElementById('btnHierRtl').classList.toggle('active', activeView !== 'mapped');
+    document.getElementById('btnHierMapped').classList.toggle('active', activeView === 'mapped');
+  }
+
+  async function loadHierView(path = '', expandType = '', viewMode = 'auto') {
+    state.mode = 'design';
+    state.hierPath = path || '';
+    state.hierExpandType = expandType || '';
+    state.hierViewMode = viewMode || 'auto';
+    state.hoverStub = null;
+    setModeButtons('design');
+
+    // Auto-expand ancestor path in the left hierarchy tree
+    state.hierExpanded.add('');
+    if (state.hierPath) {
+      const segs = state.hierPath.split('/');
+      let acc = '';
+      for (let i = 0; i < segs.length - 1; i++) {
+        acc = acc ? (acc + '/' + segs[i]) : segs[i];
+        state.hierExpanded.add(acc);
+      }
+    }
+
+    const url = `/api/hier_view?path=${encodeURIComponent(state.hierPath)}` +
+                `&expand_type=${encodeURIComponent(state.hierExpandType)}` +
+                `&view=${encodeURIComponent(state.hierViewMode)}`;
+    const [viewRes, hNode] = await Promise.all([fetch(url), fetchHierNode(state.hierPath)]);
+    state.cone = await viewRes.json();
+    state.hierData = state.cone;
+    normalizeConeSymbols(state.cone, true);
+
+    renderBreadcrumb(state.cone.breadcrumb, state.cone.view, state.cone.has_mapped_gates);
+    if (hNode && hNode.found) {
+      renderPortTable(hNode.ports, hNode.node.module_name);
+      showCellInspector({
+        cat: 5,
+        name: hNode.node.inst_name,
+        type: hNode.node.module_name,
+        target_path: hNode.node.path,
+        child_count: hNode.node.child_count,
+        mapped_cells: hNode.node.mapped_cells,
+        mapped_area: hNode.node.mapped_area,
+        slack: hNode.node.worst_slack_ns,
+        is_blackbox: true, // already inside this module, hide self push-in button
+      });
+    }
+    const curFilter = document.getElementById('hierFilterInput').value.trim();
+    renderHierTree(curFilter);
+    uploadSchematicToGPU();
+    updateLegend();
+    fitView();
   }
 
   async function loadPathCone(idx) {
@@ -1084,8 +1569,7 @@
     state.coneCellName = '';
     state.selectedPath = idx;
     state.hoverStub = null;
-    document.getElementById('btnSchematic').classList.add('active');
-    document.getElementById('btnOverview').classList.remove('active');
+    setModeButtons('schematic');
     document.querySelectorAll('.path-item').forEach((el, i) => el.classList.toggle('selected', i === idx));
     if (state.paths[idx]) renderStageTable(state.paths[idx]);
     const gq = state.selectedGroup && state.selectedGroup !== 'ALL'
@@ -1104,8 +1588,7 @@
     state.coneMode = 'cell';
     state.coneCellName = cellName;
     state.hoverStub = null;
-    document.getElementById('btnSchematic').classList.add('active');
-    document.getElementById('btnOverview').classList.remove('active');
+    setModeButtons('schematic');
     const res = await fetch(`/api/cone?cell=${encodeURIComponent(cellName)}&depth=${state.depth}`);
     state.cone = await res.json();
     normalizeConeSymbols(state.cone);
@@ -1139,8 +1622,7 @@
 
   async function loadOverview() {
     state.mode = 'overview';
-    document.getElementById('btnOverview').classList.add('active');
-    document.getElementById('btnSchematic').classList.remove('active');
+    setModeButtons('overview');
     document.getElementById('viewBanner').textContent = 'Streaming full-chip GPU vertex buffer...';
     const [metaRes, binRes] = await Promise.all([
       fetch('/api/overview_meta'),
@@ -1245,7 +1727,7 @@
   glCanvas.addEventListener('mousemove', (e) => {
     if (state.dragging || state.boxZoom.active) return;
     const tip = document.getElementById('tooltip');
-    if (state.mode === 'schematic') {
+    if (isSchematicLike()) {
       // Check interactive off-page stub badges (« +N / +N ») first
       let sHit = null;
       for (const s of state.stubHits) {
@@ -1276,17 +1758,30 @@
       }
       state.hoverNode = hit;
       if (hit) {
-        const sTxt = hit.slack > 500 ? 'N/A' : hit.slack.toFixed(4) + ' ns';
-        const hidTxt = (hit.hidden_in || hit.hidden_out)
-          ? `<br/><span style="color:#7dd3fc">Cone boundary: +${hit.hidden_in||0} hidden fanin · +${hit.hidden_out||0} hidden fanout</span>` : '';
         tip.style.display = 'block';
         tip.style.left = Math.min(glCanvas.clientWidth - 360, e.offsetX + 14) + 'px';
-        tip.style.top  = Math.min(glCanvas.clientHeight - 120, e.offsetY + 14) + 'px';
-        tip.innerHTML =
-          `<b style="color:#38bdf8">${hit.type}</b> (${hit.vt})<br/>${hit.name}<br/>` +
-          `Slack: <b>${sTxt}</b> · Arr: ${hit.arrival.toFixed(4)} ns<br/>` +
-          `Dly: ${(hit.delay*1000).toFixed(1)} ps · Slew: ${(hit.slew*1000).toFixed(1)} ps · Load: ${(hit.load*1000).toFixed(1)} fF` +
-          hidTxt;
+        tip.style.top  = Math.min(glCanvas.clientHeight - 130, e.offsetY + 14) + 'px';
+        const sTxt = hit.slack > 500 ? 'N/A' : hit.slack.toFixed(4) + ' ns';
+        if (hit.cat === 5 || hit.cat === 6) {
+          glCanvas.style.cursor = 'pointer';
+          const isCl = hit.cat === 6;
+          const areaTxt = hit.mapped_area > 0 ? `${Math.round(hit.mapped_area).toLocaleString()} µm²` : '—';
+          tip.innerHTML =
+            `<b style="color:${isCl ? '#c084fc' : '#38bdf8'}">${hit.name}</b> : ${hit.type}<br/>` +
+            (isCl ? `Array Instances: <b>${(hit.cluster_count||0).toLocaleString()}</b>`
+                  : `Submodules: <b>${(hit.child_count||0).toLocaleString()}</b>`) +
+            ` · Mapped: <b>${(hit.mapped_cells||0).toLocaleString()}</b> · Area: <b>${areaTxt}</b><br/>` +
+            `Worst Slack: <b>${sTxt}</b><br/>` +
+            `<span style="color:#7dd3fc">${isCl ? 'Double-click to expand array instances' : (hit.is_blackbox ? 'Blackbox / leaf macro' : 'Double-click to push into module ↘')}</span>`;
+        } else {
+          const hidTxt = (hit.hidden_in || hit.hidden_out)
+            ? `<br/><span style="color:#7dd3fc">Cone boundary: +${hit.hidden_in||0} hidden fanin · +${hit.hidden_out||0} hidden fanout</span>` : '';
+          tip.innerHTML =
+            `<b style="color:#38bdf8">${hit.type}</b> (${hit.vt})<br/>${hit.name}<br/>` +
+            `Slack: <b>${sTxt}</b> · Arr: ${(hit.arrival||0).toFixed(4)} ns<br/>` +
+            `Dly: ${((hit.delay||0)*1000).toFixed(1)} ps · Slew: ${((hit.slew||0)*1000).toFixed(1)} ps · Load: ${((hit.load||0)*1000).toFixed(1)} fF` +
+            hidTxt;
+        }
       } else {
         tip.style.display = 'none';
       }
@@ -1316,7 +1811,7 @@
     render();
   }, { passive: false });
 
-  // Keyboard shortcuts: 'f' / 'F' = fit view to screen, Escape = cancel box zoom
+  // Keyboard shortcuts: 'f' / 'F' = fit view, Backspace = pop up hierarchy, Escape = cancel box zoom
   window.addEventListener('keydown', (e) => {
     const tag = document.activeElement ? document.activeElement.tagName : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -1324,6 +1819,10 @@
     if (e.key === 'f' || e.key === 'F') {
       e.preventDefault();
       fitView();
+    } else if (e.key === 'Backspace' && state.mode === 'design' && state.hierPath) {
+      e.preventDefault();
+      const idx = state.hierPath.lastIndexOf('/');
+      loadHierView(idx >= 0 ? state.hierPath.slice(0, idx) : '', '', 'auto');
     } else if (e.key === 'Escape' && state.boxZoom.active) {
       state.boxZoom.active = false;
       glCanvas.style.cursor = '';
@@ -1335,7 +1834,7 @@
     if (state.dragMoved) return;
     if (state.mode === 'schematic' && state.hoverStub) {
       await expandCellStub(state.hoverStub.cell_id, state.hoverStub.dir);
-    } else if (state.mode === 'schematic' && state.hoverNode) {
+    } else if (isSchematicLike() && state.hoverNode) {
       showCellInspector(state.hoverNode);
     } else if (state.mode === 'overview') {
       const wpt = screenToWorld(e.offsetX, e.offsetY);
@@ -1346,12 +1845,40 @@
   });
 
   glCanvas.addEventListener('dblclick', () => {
-    if (state.mode === 'schematic' && state.hoverNode && state.hoverNode.cell_id >= 0) loadCellCone(state.hoverNode.name);
+    if (state.mode === 'design' && state.hoverNode) {
+      if (state.hoverNode.cat === 6 && state.hoverNode.cluster_type) {
+        loadHierView(state.hierPath, state.hoverNode.cluster_type, 'rtl');
+      } else if (state.hoverNode.cat === 5 && state.hoverNode.target_path && !state.hoverNode.is_blackbox) {
+        loadHierView(state.hoverNode.target_path, '', 'auto');
+      } else if (state.hoverNode.cell_id >= 0) {
+        loadCellCone(state.hoverNode.name);
+      }
+    } else if (state.mode === 'schematic' && state.hoverNode && state.hoverNode.cell_id >= 0) {
+      loadCellCone(state.hoverNode.name);
+    }
   });
 
-  document.getElementById('btnSchematic').onclick = () => loadPathCone(state.selectedPath);
+  document.getElementById('btnDesignView').onclick = () => loadHierView(state.hierPath, state.hierExpandType, state.hierViewMode);
+  document.getElementById('btnSchematic').onclick = () => { setLeftTab('timing'); loadPathCone(state.selectedPath); };
   document.getElementById('btnOverview').onclick = () => loadOverview();
   document.getElementById('btnFit').onclick = () => fitView();
+  document.getElementById('tabHier').onclick = () => setLeftTab('hier');
+  document.getElementById('tabTiming').onclick = () => setLeftTab('timing');
+  document.getElementById('btnHierUp').onclick = () => {
+    if (!state.hierPath) return;
+    const idx = state.hierPath.lastIndexOf('/');
+    loadHierView(idx >= 0 ? state.hierPath.slice(0, idx) : '', '', 'auto');
+  };
+  document.getElementById('btnHierCollapse').onclick = () => loadHierView(state.hierPath, '', 'rtl');
+  document.getElementById('btnHierRtl').onclick = () => loadHierView(state.hierPath, state.hierExpandType, 'rtl');
+  document.getElementById('btnHierMapped').onclick = () => loadHierView(state.hierPath, '', 'mapped');
+
+  let hierFilterTimer = null;
+  document.getElementById('hierFilterInput').addEventListener('input', (e) => {
+    clearTimeout(hierFilterTimer);
+    const q = e.target.value.trim();
+    hierFilterTimer = setTimeout(() => renderHierTree(q), 120);
+  });
   document.getElementById('colorSelect').onchange = (e) => {
     state.colorMode = e.target.value;
     if (state.mode === 'overview') loadOverview();
@@ -1462,11 +1989,25 @@
       div.innerHTML =
         `<div class="path-row"><span class="path-ep">${h.name}</span><span class="hint">${h.cells.toLocaleString()} · ${Math.round(h.area).toLocaleString()} µm²</span></div>` +
         `<div class="hier-bar-bg"><div class="hier-bar" style="width:${pct.toFixed(1)}%"></div></div>`;
+      div.onclick = () => {
+        const p = (h.name === '(top)' || h.name === '(top_flat)' || h.name === '(other)') ? '' : h.name.replace(/__/g, '/');
+        loadHierView(p, '', 'auto');
+      };
       hlist.appendChild(div);
     }
 
-    if (state.paths.length > 0) await loadPathCone(0);
-    else await loadOverview();
+    // Boot into Hierarchical Design View when the design has submodules (Design Vision style).
+    const rootHier = await fetchHierNode('');
+    await renderHierTree('');
+    if (rootHier && rootHier.found && (rootHier.total_modules > 1 || (rootHier.node && rootHier.node.child_count > 0))) {
+      setLeftTab('hier');
+      await loadHierView('', '', 'auto');
+    } else if (state.paths.length > 0) {
+      setLeftTab('timing');
+      await loadPathCone(0);
+    } else {
+      await loadOverview();
+    }
   }
 
   boot();
