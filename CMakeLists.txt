@@ -72,7 +72,18 @@ target_include_directories(neo_core
 )
 
 # --- Embedded Tcl interpreter (Synopsys DC / SDC script support) ---
-find_package(TCL REQUIRED)
+# Avoid find_package(TCL REQUIRED), which pulls in Tk (tk-dev) on Linux even
+# for headless CLI builds; check TCL_INCLUDE_PATH / TCL_LIBRARY directly.
+find_package(TCL QUIET)
+if (NOT TCL_INCLUDE_PATH)
+    find_path(TCL_INCLUDE_PATH NAMES tcl.h PATH_SUFFIXES tcl tcl8.6 tcl8.5)
+endif()
+if (NOT TCL_LIBRARY)
+    find_library(TCL_LIBRARY NAMES tcl tcl8.6 tcl8.5)
+endif()
+if (NOT TCL_INCLUDE_PATH OR NOT TCL_LIBRARY)
+    message(FATAL_ERROR "Tcl development headers/library not found (e.g. install tcl-dev).")
+endif()
 target_include_directories(neo_core PRIVATE ${TCL_INCLUDE_PATH})
 target_link_libraries(neo_core PRIVATE ${TCL_LIBRARY})
 
