@@ -133,6 +133,8 @@ def main():
     ap.add_argument("--filter", default="", help="Substring filter on design name")
     ap.add_argument("--jobs", type=int, default=4, help="Parallel Neo jobs")
     ap.add_argument("--neo", default="build/neo", help="Path to neo executable")
+    ap.add_argument("--strict-timing", action="store_true",
+                    help="Return non-zero exit code if any design has negative WNS")
     args = ap.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -158,17 +160,28 @@ def main():
     print("-" * 80)
 
     failures = 0
+    timing_met = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
         futs = [ex.submit(run_one, repo_root, neo_bin, lib_path, out_root, e) for e in entries]
         for fut in concurrent.futures.as_completed(futs):
             tag, period, rc, wns, area, cells, dt = fut.result()
             if rc != 0:
                 failures += 1
+            else:
+                try:
+                    if float(wns) >= 0.0:
+                        timing_met += 1
+                except ValueError:
+                    pass
             print(f"{tag:<28} {period:>7.2f} {rc:>3d} {wns:>9} {area:>11} {cells:>7} {dt:>8.1f}", flush=True)
 
     print("-" * 80)
-    print(f"Done: {len(entries) - failures}/{len(entries)} succeeded. Outputs in {out_root}")
-    return 1 if failures else 0
+    print(f"Synthesized: {len(entries) - failures}/{len(entries)} | Timing MET (WNS >= 0): {timing_met}/{len(entries)}. Outputs in {out_root}")
+    if failures:
+        return 1
+    if args.strict_timing and timing_met < len(entries):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

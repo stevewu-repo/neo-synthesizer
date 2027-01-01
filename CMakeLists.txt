@@ -111,6 +111,7 @@ if (NEO_ENABLE_ABC)
             URL "https://github.com/berkeley-abc/abc/archive/${NEO_ABC_REV}.tar.gz"
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE
             PREFIX "${CMAKE_BINARY_DIR}/_deps/abc"
+            PATCH_COMMAND sed -i.bak "s|ARCHFLAGS_EXE=\\\${CMAKE_CURRENT_BINARY_DIR}/abc_arch_flags_program.exe|ARCHFLAGS_EXE=./abc_arch_flags_program.exe|" CMakeLists.txt
             CMAKE_GENERATOR "${CMAKE_GENERATOR}"
             CMAKE_ARGS
                 -DCMAKE_BUILD_TYPE=Release

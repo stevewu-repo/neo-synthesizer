@@ -143,4 +143,65 @@ NEO_TEST(sdc_uncertainty_and_multicycle_directly_affect_sta_slack) {
     const double mc_slack = sh.last_sta_report()->min_slack_ns;
     NEO_EXPECT(std::abs((mc_slack - unc_slack) - 1.00) < 1e-5);
 }
+
+NEO_TEST(write_sdc_round_trips_cleanly_through_read_sdc) {
+    namespace fs = std::filesystem;
+    const fs::path sdc_out = fs::path("/tmp/neo_roundtrip_test.sdc");
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/hier_alu_acc.sv";
+
+    // 1. Export SDC from first TclShell session.
+    {
+        std::ostringstream out, err;
+        tcl::TclShell sh(&out, &err);
+        std::ostringstream sc;
+        sc << "read_liberty {" << lib_path << "}\n"
+           << "analyze -format sverilog {" << rtl_path << "}\n"
+           << "elaborate alu_acc\n"
+           << "create_clock -name clk -period 1.75 [get_ports clk]\n"
+           << "set_clock_uncertainty -setup 0.08 [get_clocks clk]\n"
+           << "set_clock_uncertainty -hold 0.02 [get_clocks clk]\n"
+           << "set_clock_transition 0.05 [get_clocks clk]\n"
+           << "set_input_delay -max 0.15 -clock clk [get_ports {din}]\n"
+           << "set_output_delay -max 0.20 -clock clk [get_ports {acc}]\n"
+           << "set_input_transition 0.04 [get_ports {din}]\n"
+           << "set_load 0.015 [get_ports {acc}]\n"
+           << "set_false_path -from [get_ports {rst_n}]\n"
+           << "set_multicycle_path 2 -setup -from [get_ports {din}]\n"
+           << "set_max_transition 0.35 [current_design]\n"
+           << "set_max_area 0\n"
+           << "write_sdc -nosplit {" << sdc_out.string() << "}\n";
+        auto res = sh.eval(sc.str());
+        NEO_EXPECT(res.ok);
+    }
+
+    // 2. Re-import exported SDC into a brand-new TclShell via read_sdc.
+    {
+        std::ostringstream out, err;
+        tcl::TclShell sh2(&out, &err);
+        std::ostringstream sc2;
+        sc2 << "read_liberty {" << lib_path << "}\n"
+            << "analyze -format sverilog {" << rtl_path << "}\n"
+            << "elaborate alu_acc\n"
+            << "read_sdc {" << sdc_out.string() << "}\n";
+        auto res2 = sh2.eval(sc2.str());
+        NEO_EXPECT(res2.ok);
+        NEO_EXPECT_EQ(sh2.constraints().clocks.size(), 1u);
+        NEO_EXPECT(std::abs(sh2.constraints().clocks[0].period_ns - 1.75) < 1e-6);
+        NEO_EXPECT(std::abs(sh2.constraints().clocks[0].uncertainty_setup_ns - 0.08) < 1e-6);
+        NEO_EXPECT(std::abs(sh2.constraints().clocks[0].uncertainty_hold_ns - 0.02) < 1e-6);
+        NEO_EXPECT(sh2.constraints().clocks[0].transition_ns.has_value());
+        NEO_EXPECT(std::abs(*sh2.constraints().clocks[0].transition_ns - 0.05) < 1e-6);
+        NEO_EXPECT(std::abs(sh2.constraints().input_delay_max("din", 0.0) - 0.15) < 1e-6);
+        NEO_EXPECT(std::abs(sh2.constraints().output_delay_max("acc", 0.0) - 0.20) < 1e-6);
+        NEO_EXPECT(std::abs(sh2.constraints().input_slew("din", 0.0) - 0.04) < 1e-6);
+        NEO_EXPECT(std::abs(sh2.constraints().output_load("acc", 0.0) - 0.015) < 1e-6);
+        NEO_EXPECT(sh2.constraints().is_false_path("rst_n", "acc_reg_0_"));
+        NEO_EXPECT_EQ(sh2.constraints().setup_multicycle("din", "acc_reg_0_"), 2);
+        NEO_EXPECT(sh2.constraints().max_transition_ns.has_value());
+        NEO_EXPECT(std::abs(*sh2.constraints().max_transition_ns - 0.35) < 1e-6);
+    }
+
+    fs::remove(sdc_out);
+}
 #endif

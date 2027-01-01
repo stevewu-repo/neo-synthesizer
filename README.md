@@ -68,10 +68,10 @@ All results below were verified independently with **Synopsys PrimeTime (`O-2018
 | Benchmark | PDK | Size (Cells / Macros) | Neo Total Area | DC Total Area | Area vs. DC |
 |---|---|---:|---:|---:|---:|
 | **NVIDIA `NV_nvdla` (`nv_small`)** | Nangate 45nm | ~285.7k cells, 110 SRAMs | `1,975,400 µm²` | `1,927,379 µm²` | `+2.49%` |
-| **CORE-V Wally RV64GC SoC** | 28nm HVT\* | ~189k cells + SRAMs | `1,093,129 µm²` | `1,062,315 µm²` | `+2.90%` |
+| **CORE-V Wally RV64GC SoC** | 28nm HVT\* | ~188.8k cells, 80 SRAMs | `1,094,105 µm²` | `1,062,315 µm²` | `+2.99%` |
 | **XiangShan 64×64 `ArrayMultiplier`** | 28nm multi-Vt\* | ~10.6k cells | **`14,433 µm²`** | `14,734 µm²` | **`-2.04%`** |
 
-*\*Note: Proprietary 28nm foundry libraries are **not** included in this repository. The open-source Nangate 45nm (+ FakeRAM45) PDK is bundled under `pdk/nangate45/` so all benchmarks can be reproduced directly out of the box. Final post-synthesis gate-level netlists and reports for all three signoff designs (with anonymized `SC28_*`/`SRAM28_*` cell names for the 28nm runs) are available under [`results/`](results/README.md).*
+*\*Note: Proprietary 28nm foundry libraries are **not** included in this repository. The open-source Nangate 45nm (+ FakeRAM45) PDK is bundled under `pdk/nangate45/` so all benchmarks can be reproduced directly out of the box. Final post-synthesis gate-level netlists and Neo internal STA reports (`qor.rpt`, `area.rpt`, `timing_setup.rpt`) for all three signoff designs (with anonymized `SC28_*`/`SRAM28_*` cell names for the 28nm runs) are available under [`results/`](results/README.md). Note that Neo's built-in STA is slightly more conservative than Synopsys PrimeTime signoff (e.g., `-22.84 ps` internal STA vs. `+0.01 ns` PrimeTime WNS on the exact same `NV_nvdla` netlist).*
 
 ### 2. Reproducible Open-Source Nangate 45nm Quick Benchmarks (Bundled in Repo)
 
@@ -112,7 +112,7 @@ ctest --test-dir build --output-on-failure
 
 *(To reuse an existing `abc` / `yosys-abc` binary on `$PATH` or `$NEO_ABC_BIN` instead of building ABC, pass `-DNEO_FETCH_ABC=OFF`.)*
 
-The unit & integration test suite (`neo_tests`) runs **63 test suites (0 failures)** covering IR, RTL lowering, word-level optimizations, datapath/CSA synthesis, Liberty NLDM parsing, STA/SDC, ABC mapping, timing/area optimization, Tcl shell flows, and SAT formal equivalence.
+The unit & integration test suite (`neo_tests`) runs **64 test suites (0 failures)** covering IR, RTL lowering, word-level optimizations, datapath/CSA synthesis, Liberty NLDM parsing, STA/SDC (including `write_sdc`/`read_sdc` round-trip), ABC mapping, timing/area optimization, Tcl shell flows, and SAT formal equivalence.
 
 ---
 
@@ -160,7 +160,7 @@ See [`benchmarks/README.md`](benchmarks/README.md) for full details on all inclu
 ├── docs/                # Introductory algorithms & synthesis flow guide (ALGORITHMS.md)
 ├── include/neo/         # C++ headers (IR, frontend, passes, dw/arith_ip, tech/liberty, sta, formal, tcl)
 ├── src/                 # Implementation (~32k LOC C++)
-├── tests/               # 63 unit, ASIC synthesis, STA/SDC, Tcl, and formal SAT tests
+├── tests/               # 64 unit, ASIC synthesis, STA/SDC, Tcl, and formal SAT tests
 ├── pdk/                 # Bundled open-source PDK
 │   └── nangate45/       # FreePDK45 Liberty, LEF, and FakeRAM45 SRAM macros
 ├── results/             # Final gate-level netlists & reports (NV_nvdla, Wally, ArrayMultiplier)

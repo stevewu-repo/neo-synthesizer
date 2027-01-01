@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace neo::sta {
@@ -91,6 +92,12 @@ struct TimingConstraints {
                                              const std::string& to_name) const;
 
     std::string summary() const;
+
+    /// Emit valid Tcl/SDC 2.1 commands reproducible by `read_sdc`, PrimeTime, and OpenSTA.
+    /// `cap_scale_to_pf` converts library cap units -> pF (e.g. 0.001 for fF libs, 1.0 for pF libs),
+    /// so `set_load` divides internal pF back into the active library's capacitance unit.
+    std::string to_sdc(double cap_scale_to_pf = 1.0,
+                       const std::unordered_set<std::string>* design_ports = nullptr) const;
 };
 
 } // namespace neo::sta

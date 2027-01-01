@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build tcl-dev
+
+      - name: Configure CMake (with slang and berkeley-abc)
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build neo, neo-abc, and neo_tests
+        run: cmake --build build -j $(nproc)
+
+      - name: Run unit and integration tests (ctest)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke-test ArrayMultiplier synthesis & SDC round-trip
+        run: |
+          ./build/neo -f benchmarks/array_multiplier/run_array_mult_ng45.tcl
+          cat << 'EOF' > /tmp/ci_sdc_roundtrip.tcl
+          read_liberty pdk/nangate45/lib/NangateOpenCellLibrary_typical.lib
+          analyze -format sverilog benchmarks/array_multiplier/mul.sv
+          elaborate ArrayMultiplier
+          read_sdc benchmarks/array_multiplier/out_ng45/array_mult_ng45.sdc
+          read_sdc results/nvdla_nv_small_ng45_450/nv_small_ng45_450.sdc
+          exit
+          EOF
+          ./build/neo -f /tmp/ci_sdc_roundtrip.tcl
+
+      - name: Smoke-test built-in SAT formal equivalence (positive and negative)
+        run: |
+          ./build/neo equiv tests/fixtures/counter.sv tests/fixtures/counter_ternary.sv
+          ! ./build/neo equiv tests/fixtures/counter.sv tests/fixtures/counter_buggy.sv
