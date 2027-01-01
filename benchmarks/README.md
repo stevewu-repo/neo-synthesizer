@@ -14,12 +14,13 @@ This repository bundles open-source standard-cell PDKs (`pdk/`) and large open-s
 
 All runner scripts use portable relative paths and are executed from the **repository root**:
 
-### 1. NVIDIA NVDLA `nv_small` (~100K+ cells, 20 SRAM macros)
+### 1. NVIDIA NVDLA `nv_small` (~286k cells, 110 SRAM macros)
 ```bash
 ./build/neo -f benchmarks/nvdla_nv_small/run_nv_small_333.tcl   # 333 MHz (3.00 ns) on Nangate45
 ./build/neo -f benchmarks/nvdla_nv_small/run_nv_small_450.tcl   # 450 MHz (2.22 ns) on Nangate45
 ./build/neo -f benchmarks/nvdla_nv_small/run_nv_small_600.tcl   # 600 MHz (1.67 ns) stretch target
 ```
+For running **Synopsys Formality** equivalence verification on `NV_nvdla` using Neo’s SVF (`nv_small_ng45_450.svf.gz`) and arithmetic cut-point script (`nv_small_ng45_450.svf.cuts.tcl`), see [`results/nvdla_nv_small_ng45_450/README.md`](../results/nvdla_nv_small_ng45_450/README.md).
 
 ### 2. CORE-V Wally RV64GC SoC Core (with FakeRAM45 caches & 256 KB on-chip SRAM)
 ```bash
