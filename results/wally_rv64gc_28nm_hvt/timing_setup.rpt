@@ -1,0 +1,1161 @@
+****************************************
+Report : timing
+        -path full
+        -delay max
+        -max_paths 20
+Tool   : Neo Synthesizer
+****************************************
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_159_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_548388_ (SC28_NR2D16_HVT)                  0.0337    3.4019 f
+  _hfn_buf_574412_ (SC28_BUFFD1P5_HVT)             0.0544    3.4563 f
+  _cell_550911_ (SC28_ND3D3_HVT)                   0.0195    3.4758 r
+  _cell_550912_ (SC28_OAI221D1_HVT)                0.0794    3.5552 f
+  _cell_550913_ (SC28_XOR2OPTND2_HVT)              0.0562    3.6114 f
+  _cell_550914_ (SC28_NR2OPTIBD1_HVT)              0.0296    3.6411 r
+  data arrival time                                             3.6411
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2167
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_143_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_548388_ (SC28_NR2D16_HVT)                  0.0337    3.4019 f
+  _hfn_buf_574412_ (SC28_BUFFD1P5_HVT)             0.0544    3.4563 f
+  _cell_550675_ (SC28_MUX2ND2_HVT)                 0.0734    3.5297 f
+  _cell_550677_ (SC28_IOA21D2_HVT)                 0.0373    3.5670 f
+  _cell_550678_ (SC28_XNR2OPTND2_HVT)              0.0357    3.6027 f
+  _cell_550679_ (SC28_NR2OPTIBD1_HVT)              0.0303    3.6330 r
+  data arrival time                                             3.6330
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2248
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_161_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_548388_ (SC28_NR2D16_HVT)                  0.0337    3.4019 f
+  _hfn_buf_574412_ (SC28_BUFFD1P5_HVT)             0.0544    3.4563 f
+  _cell_550933_ (SC28_OAI211D1_HVT)                0.0316    3.4879 r
+  _cell_550935_ (SC28_OAI211D1_HVT)                0.0648    3.5528 f
+  _cell_550936_ (SC28_XOR2OPTND2_HVT)              0.0504    3.6032 f
+  _cell_550937_ (SC28_NR2OPTIBD1_HVT)              0.0277    3.6309 r
+  data arrival time                                             3.6309
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0219    3.8581
+  data required time                                            3.8581
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2272
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_139_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_548388_ (SC28_NR2D16_HVT)                  0.0337    3.4019 f
+  _hfn_buf_574412_ (SC28_BUFFD1P5_HVT)             0.0544    3.4563 f
+  _cell_550615_ (SC28_AOI32D1_HVT)                 0.0364    3.4927 r
+  _cell_550616_ (SC28_OAI21D1_HVT)                 0.0475    3.5402 f
+  _cell_550617_ (SC28_XNR2UD1_HVT)                 0.0461    3.5863 f
+  _cell_550618_ (SC28_NR2OPTIBD1_HVT)              0.0275    3.6138 r
+  data arrival time                                             3.6138
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2439
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_135_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_550486_ (SC28_INR2D1_HVT)                  0.0419    3.3120 r
+  _cell_550489_ (SC28_INR2D1_HVT)                  0.0546    3.3666 r
+  _cell_550515_ (SC28_ND3D1_HVT)                   0.0562    3.4228 f
+  _cell_550544_ (SC28_AOI21D1_HVT)                 0.0475    3.4703 r
+  _cell_550545_ (SC28_OAI211D1_HVT)                0.0553    3.5256 f
+  _cell_550546_ (SC28_XOR2OPTND2_HVT)              0.0504    3.5760 f
+  _cell_550547_ (SC28_NR2OPTIBD1_HVT)              0.0327    3.6087 r
+  data arrival time                                             3.6087
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2490
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_147_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550736_ (SC28_MAOI222D1_HVT)               0.0718    3.4400 f
+  _cell_550738_ (SC28_AOI22D1_HVT)                 0.0489    3.4890 r
+  _cell_550739_ (SC28_OAI21D1_HVT)                 0.0447    3.5337 f
+  _cell_550740_ (SC28_XOR2UD1_HVT)                 0.0423    3.5760 f
+  _cell_550741_ (SC28_NR2OPTIBD1_HVT)              0.0264    3.6024 r
+  data arrival time                                             3.6024
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2553
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_151_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550776_ (SC28_NR2OPTIBD1_HVT)              0.0441    3.4122 f
+  _cell_550803_ (SC28_AO21D1_HVT)                  0.0535    3.4658 f
+  _cell_550804_ (SC28_AOI22D1_HVT)                 0.0244    3.4902 r
+  _cell_550805_ (SC28_OAI21D1_HVT)                 0.0442    3.5344 f
+  _cell_550806_ (SC28_XNR2UD1_HVT)                 0.0414    3.5758 f
+  _cell_550807_ (SC28_NR2OPTIBD1_HVT)              0.0265    3.6022 r
+  data arrival time                                             3.6022
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2555
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_141_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550621_ (SC28_NR2OPTIBD1_HVT)              0.0398    3.4080 f
+  _cell_550647_ (SC28_IAO21D0_HVT)                 0.0358    3.4438 r
+  _cell_550648_ (SC28_OAI22D1_HVT)                 0.0395    3.4833 f
+  _cell_550649_ (SC28_AOI21D1_HVT)                 0.0455    3.5288 r
+  _cell_550650_ (SC28_XNR2UD1_HVT)                 0.0238    3.5525 f
+  _cell_550651_ (SC28_NR2OPTIBD1_HVT)              0.0298    3.5824 r
+  data arrival time                                             3.5824
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2754
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_134_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_550486_ (SC28_INR2D1_HVT)                  0.0419    3.3120 r
+  _cell_550489_ (SC28_INR2D1_HVT)                  0.0546    3.3666 r
+  _cell_550515_ (SC28_ND3D1_HVT)                   0.0562    3.4228 f
+  _cell_550535_ (SC28_AO211D1_HVT)                 0.0786    3.5014 f
+  _cell_550536_ (SC28_OAI31D1_HVT)                 0.0245    3.5259 r
+  _cell_550537_ (SC28_XNR2UD1_HVT)                 0.0273    3.5531 f
+  _cell_550538_ (SC28_NR2OPTIBD1_HVT)              0.0287    3.5818 r
+  data arrival time                                             3.5818
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2760
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_140_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550638_ (SC28_ND2D1_HVT)                   0.0521    3.4203 f
+  _cell_550639_ (SC28_OAI211D1_HVT)                0.0332    3.4535 r
+  _cell_550640_ (SC28_OAI31D1_HVT)                 0.0515    3.5050 f
+  _cell_550641_ (SC28_XNR2UD1_HVT)                 0.0437    3.5487 f
+  _cell_550642_ (SC28_NR2OPTIBD1_HVT)              0.0307    3.5794 r
+  data arrival time                                             3.5794
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2783
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_136_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550570_ (SC28_IND2D1_HVT)                  0.0520    3.4202 f
+  _cell_550571_ (SC28_OAI211D1_HVT)                0.0334    3.4535 r
+  _cell_550572_ (SC28_OAI21D1_HVT)                 0.0457    3.4992 f
+  _cell_550573_ (SC28_XNR2UD1_HVT)                 0.0415    3.5407 f
+  _cell_550574_ (SC28_NR2OPTIBD1_HVT)              0.0319    3.5726 r
+  data arrival time                                             3.5726
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2852
+
+  Startpoint: u_soc__core__fpu_fpu__EMRegFma4__q_reg_22_
+  Endpoint:   u_soc__core__priv_priv__csr__csrsr__STATUS_FS_INT_reg_1_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__EMRegFma4__q_reg_22_ (SC28_DFQD4_HVT)    0.1347    0.1347 f
+  _cell_500240_ (SC28_XOR2OPTND2_HVT)              0.0626    0.1973 f
+  _cell_500367_ (SC28_AOI22D1_HVT)                 0.0874    0.2847 r
+  _cell_500387_ (SC28_ND4D1_HVT)                   0.0979    0.3826 f
+  _cell_500457_ (SC28_AOI21D2_HVT)                 0.0587    0.4413 r
+  _cell_500461_ (SC28_NR2D3_HVT)                   0.0285    0.4697 f
+  _cell_500519_ (SC28_IAO21D0_HVT)                 0.0494    0.5192 f
+  _cell_500521_ (SC28_OAI31D1_HVT)                 0.0290    0.5482 r
+  _cell_500527_ (SC28_OAI22OPTPBD1_HVT)            0.0641    0.6123 f
+  _cell_500640_ (SC28_AOI221D1_HVT)                0.0803    0.6926 r
+  _cell_500647_ (SC28_OAI31D4_HVT)                 0.0842    0.7769 f
+  _hfn_buf_575729_ (SC28_BUFFD1P5_HVT)             0.0722    0.8490 f
+  _cell_502694_ (SC28_INR3D0_HVT)                  0.1180    0.9671 r
+  _cell_502695_ (SC28_NR2OPTIBD1_HVT)              0.0732    1.0402 f
+  _cell_502987_ (SC28_MUX2NUD1_HVT)                0.0785    1.1187 r
+  _cell_503280_ (SC28_ND2D1_HVT)                   0.0428    1.1616 f
+  _cell_503281_ (SC28_OAI21D1_HVT)                 0.0558    1.2173 r
+  _cell_503289_ (SC28_MUX2NUD1_HVT)                0.0617    1.2791 f
+  _cell_503302_ (SC28_MUX2NUD1_HVT)                0.0471    1.3262 r
+  _cell_503303_ (SC28_INR2D2_HVT)                  0.0687    1.3949 r
+  _cell_503304_ (SC28_ND3D1_HVT)                   0.0604    1.4553 f
+  _cell_503386_ (SC28_NR3D0_HVT)                   0.0633    1.5187 r
+  _cell_503387_ (SC28_INR2D1_HVT)                  0.0636    1.5823 r
+  _cell_503388_ (SC28_INR3D0_HVT)                  0.0786    1.6609 r
+  _cell_503389_ (SC28_INR3D0_HVT)                  0.0981    1.7591 r
+  _cell_503390_ (SC28_ND4D1_HVT)                   0.0685    1.8275 f
+  _cell_505066_ (SC28_NR4D0_HVT)                   0.0468    1.8743 r
+  _cell_505067_ (SC28_ND2OPTIBD1_HVT)              0.0330    1.9073 f
+  _cell_505068_ (SC28_NR2OPTIBD1_HVT)              0.0360    1.9433 r
+  _cell_505069_ (SC28_ND2OPTIBD1_HVT)              0.0297    1.9730 f
+  _cell_505070_ (SC28_NR2OPTIBD1_HVT)              0.0358    2.0089 r
+  _cell_505071_ (SC28_ND4D1_HVT)                   0.0519    2.0607 f
+  _cell_505072_ (SC28_OR2D1_HVT)                   0.0530    2.1137 f
+  _cell_505073_ (SC28_NR2OPTIBD1_HVT)              0.0335    2.1473 r
+  _cell_505074_ (SC28_INR4D0_HVT)                  0.1125    2.2597 r
+  _cell_505075_ (SC28_INR4D0_HVT)                  0.1125    2.3722 r
+  _cell_505076_ (SC28_IND4D1_HVT)                  0.0593    2.4316 f
+  _cell_505077_ (SC28_NR3D0_HVT)                   0.0427    2.4743 r
+  _cell_505078_ (SC28_INR4D0_HVT)                  0.0934    2.5676 r
+  _cell_505079_ (SC28_INR2D1_HVT)                  0.0603    2.6280 r
+  _cell_505080_ (SC28_INR3D0_HVT)                  0.0691    2.6970 r
+  _cell_505081_ (SC28_INR2D1_HVT)                  0.0559    2.7530 r
+  _cell_505082_ (SC28_INR3D0_HVT)                  0.0621    2.8151 r
+  _cell_505169_ (SC28_ND2OPTIBD1_HVT)              0.0355    2.8506 f
+  _cell_505170_ (SC28_XNR2UD1_HVT)                 0.0489    2.8994 f
+  _cell_505188_ (SC28_CKND2D2_HVT)                 0.0412    2.9406 r
+  _cell_505189_ (SC28_NR2OPTIBD1_HVT)              0.0221    2.9627 f
+  _cell_505191_ (SC28_ND2D1_HVT)                   0.0182    2.9809 r
+  _cell_505196_ (SC28_IOA21D2_HVT)                 0.0490    3.0299 r
+  _cell_505197_ (SC28_OA211D1_HVT)                 0.0745    3.1044 r
+  _cell_505205_ (SC28_AOI21D2_HVT)                 0.0231    3.1275 f
+  _cell_505206_ (SC28_XNR2OPTND2_HVT)              0.0371    3.1646 f
+  _cell_505494_ (SC28_NR4D0_HVT)                   0.1129    3.2775 r
+  _cell_505526_ (SC28_AO21D1_HVT)                  0.0699    3.3474 r
+  _cell_505527_ (SC28_MUX2OPTD2_HVT)               0.0529    3.4003 r
+  _cell_505546_ (SC28_OAI31D2_HVT)                 0.0331    3.4335 f
+  _cell_505551_ (SC28_AOI31D2_HVT)                 0.0280    3.4614 r
+  _cell_505695_ (SC28_MAOI22D1_HVT)                0.0574    3.5189 r
+  _cell_505696_ (SC28_MUX2NUD1_HVT)                0.0298    3.5486 f
+  _cell_505697_ (SC28_NR2OPTIBD1_HVT)              0.0236    3.5722 r
+  data arrival time                                             3.5722
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0223    3.8577
+  data required time                                            3.8577
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2854
+
+  Startpoint: u_soc__core__fpu_fpu__EMRegFma4__q_reg_22_
+  Endpoint:   u_soc__core__priv_priv__csr__csrsr__STATUS_FS_INT_reg_0_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__EMRegFma4__q_reg_22_ (SC28_DFQD4_HVT)    0.1347    0.1347 f
+  _cell_500240_ (SC28_XOR2OPTND2_HVT)              0.0626    0.1973 f
+  _cell_500367_ (SC28_AOI22D1_HVT)                 0.0874    0.2847 r
+  _cell_500387_ (SC28_ND4D1_HVT)                   0.0979    0.3826 f
+  _cell_500457_ (SC28_AOI21D2_HVT)                 0.0587    0.4413 r
+  _cell_500461_ (SC28_NR2D3_HVT)                   0.0285    0.4697 f
+  _cell_500519_ (SC28_IAO21D0_HVT)                 0.0494    0.5192 f
+  _cell_500521_ (SC28_OAI31D1_HVT)                 0.0290    0.5482 r
+  _cell_500527_ (SC28_OAI22OPTPBD1_HVT)            0.0641    0.6123 f
+  _cell_500640_ (SC28_AOI221D1_HVT)                0.0803    0.6926 r
+  _cell_500647_ (SC28_OAI31D4_HVT)                 0.0842    0.7769 f
+  _hfn_buf_575729_ (SC28_BUFFD1P5_HVT)             0.0722    0.8490 f
+  _cell_502694_ (SC28_INR3D0_HVT)                  0.1180    0.9671 r
+  _cell_502695_ (SC28_NR2OPTIBD1_HVT)              0.0732    1.0402 f
+  _cell_502987_ (SC28_MUX2NUD1_HVT)                0.0785    1.1187 r
+  _cell_503280_ (SC28_ND2D1_HVT)                   0.0428    1.1616 f
+  _cell_503281_ (SC28_OAI21D1_HVT)                 0.0558    1.2173 r
+  _cell_503289_ (SC28_MUX2NUD1_HVT)                0.0617    1.2791 f
+  _cell_503302_ (SC28_MUX2NUD1_HVT)                0.0471    1.3262 r
+  _cell_503303_ (SC28_INR2D2_HVT)                  0.0687    1.3949 r
+  _cell_503304_ (SC28_ND3D1_HVT)                   0.0604    1.4553 f
+  _cell_503386_ (SC28_NR3D0_HVT)                   0.0633    1.5187 r
+  _cell_503387_ (SC28_INR2D1_HVT)                  0.0636    1.5823 r
+  _cell_503388_ (SC28_INR3D0_HVT)                  0.0786    1.6609 r
+  _cell_503389_ (SC28_INR3D0_HVT)                  0.0981    1.7591 r
+  _cell_503390_ (SC28_ND4D1_HVT)                   0.0685    1.8275 f
+  _cell_505066_ (SC28_NR4D0_HVT)                   0.0468    1.8743 r
+  _cell_505067_ (SC28_ND2OPTIBD1_HVT)              0.0330    1.9073 f
+  _cell_505068_ (SC28_NR2OPTIBD1_HVT)              0.0360    1.9433 r
+  _cell_505069_ (SC28_ND2OPTIBD1_HVT)              0.0297    1.9730 f
+  _cell_505070_ (SC28_NR2OPTIBD1_HVT)              0.0358    2.0089 r
+  _cell_505071_ (SC28_ND4D1_HVT)                   0.0519    2.0607 f
+  _cell_505072_ (SC28_OR2D1_HVT)                   0.0530    2.1137 f
+  _cell_505073_ (SC28_NR2OPTIBD1_HVT)              0.0335    2.1473 r
+  _cell_505074_ (SC28_INR4D0_HVT)                  0.1125    2.2597 r
+  _cell_505075_ (SC28_INR4D0_HVT)                  0.1125    2.3722 r
+  _cell_505076_ (SC28_IND4D1_HVT)                  0.0593    2.4316 f
+  _cell_505077_ (SC28_NR3D0_HVT)                   0.0427    2.4743 r
+  _cell_505078_ (SC28_INR4D0_HVT)                  0.0934    2.5676 r
+  _cell_505079_ (SC28_INR2D1_HVT)                  0.0603    2.6280 r
+  _cell_505080_ (SC28_INR3D0_HVT)                  0.0691    2.6970 r
+  _cell_505081_ (SC28_INR2D1_HVT)                  0.0559    2.7530 r
+  _cell_505082_ (SC28_INR3D0_HVT)                  0.0621    2.8151 r
+  _cell_505169_ (SC28_ND2OPTIBD1_HVT)              0.0355    2.8506 f
+  _cell_505170_ (SC28_XNR2UD1_HVT)                 0.0489    2.8994 f
+  _cell_505188_ (SC28_CKND2D2_HVT)                 0.0412    2.9406 r
+  _cell_505189_ (SC28_NR2OPTIBD1_HVT)              0.0221    2.9627 f
+  _cell_505191_ (SC28_ND2D1_HVT)                   0.0182    2.9809 r
+  _cell_505196_ (SC28_IOA21D2_HVT)                 0.0490    3.0299 r
+  _cell_505197_ (SC28_OA211D1_HVT)                 0.0745    3.1044 r
+  _cell_505205_ (SC28_AOI21D2_HVT)                 0.0231    3.1275 f
+  _cell_505206_ (SC28_XNR2OPTND2_HVT)              0.0371    3.1646 f
+  _cell_505494_ (SC28_NR4D0_HVT)                   0.1129    3.2775 r
+  _cell_505526_ (SC28_AO21D1_HVT)                  0.0699    3.3474 r
+  _cell_505527_ (SC28_MUX2OPTD2_HVT)               0.0529    3.4003 r
+  _cell_505546_ (SC28_OAI31D2_HVT)                 0.0331    3.4335 f
+  _cell_505551_ (SC28_AOI31D2_HVT)                 0.0280    3.4614 r
+  _cell_505623_ (SC28_MAOI22D1_HVT)                0.0574    3.5189 r
+  _cell_505624_ (SC28_MUX2NUD1_HVT)                0.0297    3.5486 f
+  _cell_505625_ (SC28_NR2OPTIBD1_HVT)              0.0236    3.5722 r
+  data arrival time                                             3.5722
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0223    3.8577
+  data required time                                            3.8577
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2855
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_146_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550727_ (SC28_IND2D1_HVT)                  0.0524    3.4206 f
+  _cell_550729_ (SC28_OAI211D1_HVT)                0.0335    3.4541 r
+  _cell_550730_ (SC28_OAI21D1_HVT)                 0.0457    3.4998 f
+  _cell_550731_ (SC28_XOR2UD1_HVT)                 0.0424    3.5423 f
+  _cell_550732_ (SC28_NR2OPTIBD1_HVT)              0.0294    3.5717 r
+  data arrival time                                             3.5717
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2861
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_137_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550578_ (SC28_MAOI222D1_HVT)               0.0710    3.4392 f
+  _cell_550581_ (SC28_AOI221D1_HVT)                0.0745    3.5137 r
+  _cell_550582_ (SC28_XNR2UD1_HVT)                 0.0277    3.5414 f
+  _cell_550583_ (SC28_NR2OPTIBD1_HVT)              0.0298    3.5712 r
+  data arrival time                                             3.5712
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2865
+
+  Startpoint: u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_
+  Endpoint:   u_soc__core__fpu_fpu__EMRegFma2__q_reg_150_/D
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  u_soc__core__fpu_fpu__fctrl__MWCtrlReg__q_reg_2_ (SC28_DFQD2_HVT)    0.1493    0.1493 f
+  _hfn_buf_575782_ (SC28_CKBD1_HVT)                0.1707    0.3200 f
+  _cell_521759_ (SC28_MUX2ND2_HVT)                 0.1752    0.4951 f
+  _cell_530458_ (SC28_AOI211D1_HVT)                0.0566    0.5517 r
+  _cell_530459_ (SC28_AOI21D1_HVT)                 0.0373    0.5890 f
+  _cell_530461_ (SC28_OA21D1_HVT)                  0.0576    0.6466 f
+  _cell_530745_ (SC28_NR2OPTIBD1_HVT)              0.0615    0.7081 r
+  _hfn_buf_575130_ (SC28_CKBD1_HVT)                0.0726    0.7807 r
+  _cell_530746_ (SC28_INVD2_HVT)                   0.0702    0.8509 f
+  _cell_564947_ (SC28_ND2OPTIBD1_HVT)              0.0598    0.9107 r
+  _cell_564950_ (SC28_OAI22D6_HVT)                 0.1232    1.0339 f
+  _cell_565251_ (SC28_AOI22D1_HVT)                 0.0677    1.1016 r
+  _cell_565252_ (SC28_XNR2UD1_HVT)                 0.0578    1.1594 r
+  _fa_571250_ (SC28_FA1D1_HVT)                     0.1323    1.2917 f
+  _fa_571464_ (SC28_FA1D1_HVT)                     0.1488    1.4404 r
+  _fa_571738_ (SC28_FA1D4_HVT)                     0.1341    1.5746 f
+  _fa_571992_ (SC28_FA1D4_HVT)                     0.1254    1.7000 r
+  _fa_572204_ (SC28_FA1D4_HVT)                     0.0681    1.7681 r
+  _fa_572345_ (SC28_FA1D4_HVT)                     0.1230    1.8911 f
+  _fa_572442_ (SC28_FA1D4_HVT)                     0.1198    2.0109 r
+  _cell_545573_ (SC28_OR2D1_HVT)                   0.0512    2.0621 r
+  _cell_545577_ (SC28_IOA21D2_HVT)                 0.0544    2.1165 r
+  _cell_545578_ (SC28_MAOI222D1_HVT)               0.0470    2.1636 f
+  _cell_545579_ (SC28_IND2D2_HVT)                  0.0269    2.1905 r
+  _cell_546323_ (SC28_AOI31D1_HVT)                 0.0406    2.2311 f
+  _cell_547211_ (SC28_OAI21D1_HVT)                 0.0323    2.2634 r
+  _cell_547218_ (SC28_AO21D1_HVT)                  0.0440    2.3074 r
+  _cell_547219_ (SC28_INVD1_HVT)                   0.0163    2.3237 f
+  _cell_547220_ (SC28_OAI31D1_HVT)                 0.0328    2.3565 r
+  _cell_547222_ (SC28_XNR2UD1_HVT)                 0.0461    2.4026 r
+  _cell_547223_ (SC28_ND2OPTIBD1_HVT)              0.0669    2.4695 f
+  _cell_547226_ (SC28_CKAN2D1_HVT)                 0.0724    2.5419 f
+  _cell_547227_ (SC28_INR2D1_HVT)                  0.0373    2.5792 r
+  _cell_547985_ (SC28_ND2OPTIBD1_HVT)              0.0504    2.6296 f
+  _cell_547987_ (SC28_NR2D3_HVT)                   0.0367    2.6663 r
+  _cell_547991_ (SC28_ND3D2_HVT)                   0.0400    2.7064 f
+  _cell_548010_ (SC28_OA21D1_HVT)                  0.0534    2.7597 f
+  _cell_548027_ (SC28_OAI31D2_HVT)                 0.0233    2.7831 r
+  _cell_548033_ (SC28_AOI21D2_HVT)                 0.0391    2.8222 f
+  _cell_548041_ (SC28_OR3D4_HVT)                   0.0515    2.8736 f
+  _cell_548092_ (SC28_OR3D4_HVT)                   0.0448    2.9184 f
+  _cell_548150_ (SC28_OR3D4_HVT)                   0.0460    2.9644 f
+  _cell_548174_ (SC28_OR3D4_HVT)                   0.0463    3.0107 f
+  _cell_548200_ (SC28_NR3D1_HVT)                   0.0370    3.0478 r
+  _cell_548225_ (SC28_ND3D2_HVT)                   0.0547    3.1025 f
+  _cell_548250_ (SC28_OR3D4_HVT)                   0.0622    3.1647 f
+  _cell_548258_ (SC28_OR3D4_HVT)                   0.0455    3.2102 f
+  _cell_548259_ (SC28_INR2D2_HVT)                  0.0186    3.2288 r
+  _cell_548260_ (SC28_CKND2D2_HVT)                 0.0413    3.2701 f
+  _cell_548370_ (SC28_NR3D4_HVT)                   0.0980    3.3682 r
+  _cell_550776_ (SC28_NR2OPTIBD1_HVT)              0.0441    3.4122 f
+  _cell_550792_ (SC28_AOI211D1_HVT)                0.0511    3.4633 r
+  _cell_550796_ (SC28_AOI21D1_HVT)                 0.0349    3.4982 f
+  _cell_550797_ (SC28_XNR2UD1_HVT)                 0.0393    3.5376 f
+  _cell_550798_ (SC28_NR2OPTIBD1_HVT)              0.0271    3.5647 r
+  data arrival time                                             3.5647
+
+  clock clk (rise edge)                               4.0000    4.0000
+  clock uncertainty                                  -0.1200    3.8800
+  library setup time                                 -0.0222    3.8578
+  data required time                                            3.8578
+  --------------------------------------------------------------------
+  slack (MET)                                                   0.2931
+

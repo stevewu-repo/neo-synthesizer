@@ -1,0 +1,15 @@
+****************************************
+Report : area
+Design : ArrayMultiplier
+Tool   : Neo Synthesizer
+****************************************
+
+Number of cells:                  10608
+Number of combinational cells:    8960
+Number of sequential cells:       1648
+Number of macros/black boxes:     0
+
+Combinational area:               10074.204000
+Noncombinational area:            4359.096000
+Macro/Black Box area:             0.000000
+Total cell area:                  14433.300000

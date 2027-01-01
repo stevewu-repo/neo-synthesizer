@@ -1,0 +1,27 @@
+****************************************
+Report : qor
+Design : ArrayMultiplier
+Tool   : Neo Synthesizer
+****************************************
+
+Timing Path Group 'clk'
+-----------------------------------
+Levels of Logic:              20
+Critical Path Length:         0.71386
+Critical Path Slack:          0.02537
+Total Negative Slack:         0.00000
+No. of Violating Paths:       0
+
+Cell Count
+-----------------------------------
+Leaf Cell Count:              10608
+Combinational Cell Count:     8960
+Sequential Cell Count:        1648
+Macro Cell Count:             0
+
+Area
+-----------------------------------
+Combinational Area:           10074.20400
+Noncombinational Area:        4359.09600
+Macro/Black Box Area:         0.00000
+Cell Area:                    14433.30000

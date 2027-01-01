@@ -1,0 +1,15 @@
+****************************************
+Report : area
+Design : NV_nvdla
+Tool   : Neo Synthesizer
+****************************************
+
+Number of cells:                  285733
+Number of combinational cells:    199462
+Number of sequential cells:       86161
+Number of macros/black boxes:     110
+
+Combinational area:               258908.706000
+Noncombinational area:            415913.344000
+Macro/Black Box area:             1300578.006000
+Total cell area:                  1975400.056008

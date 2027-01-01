@@ -71,7 +71,7 @@ All results below were verified independently with **Synopsys PrimeTime (`O-2018
 | **CORE-V Wally RV64GC SoC** | 28nm HVT\* | ~189k cells + SRAMs | `1,093,129 µm²` | `1,062,315 µm²` | `+2.90%` |
 | **XiangShan 64×64 `ArrayMultiplier`** | 28nm multi-Vt\* | ~10.6k cells | **`14,433 µm²`** | `14,734 µm²` | **`-2.04%`** |
 
-*\*Note: Proprietary 28nm foundry libraries are **not** included in this repository. The open-source Nangate 45nm (+ FakeRAM45) PDK is bundled under `pdk/nangate45/` so all benchmarks can be reproduced directly out of the box.*
+*\*Note: Proprietary 28nm foundry libraries are **not** included in this repository. The open-source Nangate 45nm (+ FakeRAM45) PDK is bundled under `pdk/nangate45/` so all benchmarks can be reproduced directly out of the box. Final post-synthesis gate-level netlists and reports for all three signoff designs (with anonymized `SC28_*`/`SRAM28_*` cell names for the 28nm runs) are available under [`results/`](results/README.md).*
 
 ### 2. Reproducible Open-Source Nangate 45nm Quick Benchmarks (Bundled in Repo)
 
@@ -163,6 +163,7 @@ See [`benchmarks/README.md`](benchmarks/README.md) for full details on all inclu
 ├── tests/               # 63 unit, ASIC synthesis, STA/SDC, Tcl, and formal SAT tests
 ├── pdk/                 # Bundled open-source PDK
 │   └── nangate45/       # FreePDK45 Liberty, LEF, and FakeRAM45 SRAM macros
+├── results/             # Final gate-level netlists & reports (NV_nvdla, Wally, ArrayMultiplier)
 └── benchmarks/          # Bundled open-source RTL testcases & portable runner scripts
     ├── nvdla_nv_small/  # NVIDIA NVDLA nv_small (~286k cells)
     ├── wally_rv64gc/    # CORE-V Wally RV64GC SoC Core

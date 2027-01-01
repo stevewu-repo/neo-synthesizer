@@ -1,0 +1,27 @@
+****************************************
+Report : qor
+Design : NV_nvdla
+Tool   : Neo Synthesizer
+****************************************
+
+Timing Path Group 'dla_core_clk'
+-----------------------------------
+Levels of Logic:              28
+Critical Path Length:         2.09284
+Critical Path Slack:          -0.02284
+Total Negative Slack:         -0.03745
+No. of Violating Paths:       6
+
+Cell Count
+-----------------------------------
+Leaf Cell Count:              285733
+Combinational Cell Count:     199462
+Sequential Cell Count:        86161
+Macro Cell Count:             110
+
+Area
+-----------------------------------
+Combinational Area:           258908.70600
+Noncombinational Area:        415913.34400
+Macro/Black Box Area:         1300578.00600
+Cell Area:                    1975400.05601

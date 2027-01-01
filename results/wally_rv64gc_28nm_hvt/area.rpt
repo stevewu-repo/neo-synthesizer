@@ -1,0 +1,15 @@
+****************************************
+Report : area
+Design : wally_rv64gc_soc_core
+Tool   : Neo Synthesizer
+****************************************
+
+Number of cells:                  188826
+Number of combinational cells:    156684
+Number of sequential cells:       32062
+Number of macros/black boxes:     80
+
+Combinational area:               115070.130000
+Noncombinational area:            62081.460000
+Macro/Black Box area:             916953.062800
+Total cell area:                  1094104.652798

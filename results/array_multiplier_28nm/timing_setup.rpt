@@ -1,0 +1,264 @@
+****************************************
+Report : timing
+        -path full
+        -delay max
+        -max_paths 5
+Tool   : Neo Synthesizer
+****************************************
+
+  Startpoint: mulDataModule__r_1503_reg
+  Endpoint:   io_out_bits_data[59]
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  mulDataModule__r_1503_reg (SC28_EDFQD2_LVT)     0.06020   0.06020 f
+    net: mulDataModule__r_1503 (cap=0.00217 pF, slew=0.01208 ns)
+  _fa_40747_ (SC28_FA1D1_LVT)                     0.07749   0.13769 r
+    net: _xor_22158_ (cap=0.00142 pF, slew=0.01984 ns)
+  _fa_40748_ (SC28_FA1D1_LVT)                     0.06926   0.20694 f
+    net: _xor_22163_ (cap=0.00209 pF, slew=0.02245 ns)
+  _fa_40789_ (SC28_FA1D1_LVT)                     0.08334   0.29028 r
+    net: _xor_22576_ (cap=0.00236 pF, slew=0.02462 ns)
+  _cell_32721_ (SC28_AOI21D2_LVT)                 0.01677   0.30706 f
+    net: _abc_26961_ (cap=0.00213 pF, slew=0.01720 ns)
+  _cell_32751_ (SC28_NR2OPTPAD1_LVT)              0.01770   0.32476 r
+    net: _abc_26991_ (cap=0.00160 pF, slew=0.01792 ns)
+  _cell_32754_ (SC28_ND2OPTIBD1_LVT)              0.02044   0.34520 f
+    net: _abc_26994_ (cap=0.00189 pF, slew=0.02611 ns)
+  _cell_32828_ (SC28_OR2D1_LVT)                   0.03120   0.37640 f
+    net: _abc_27068_ (cap=0.00275 pF, slew=0.02104 ns)
+  _cell_32830_ (SC28_NR2OPTIBD1_LVT)              0.01649   0.39289 r
+    net: _abc_27070_ (cap=0.00101 pF, slew=0.01863 ns)
+  _cell_32831_ (SC28_INR2D1_LVT)                  0.02322   0.41611 r
+    net: _abc_27071_ (cap=0.00049 pF, slew=0.01192 ns)
+  _cell_32832_ (SC28_OR2D1_LVT)                   0.02185   0.43796 r
+    net: _abc_27072_ (cap=0.00113 pF, slew=0.01167 ns)
+  _cell_33440_ (SC28_AOI21D1_LVT)                 0.01399   0.45195 f
+    net: _abc_27680_ (cap=0.00055 pF, slew=0.01642 ns)
+  _cell_33441_ (SC28_OAI31D1_LVT)                 0.01899   0.47093 r
+    net: _abc_27681_ (cap=0.00063 pF, slew=0.02355 ns)
+  _cell_33442_ (SC28_AOI211D1_LVT)                0.01946   0.49040 f
+    net: _abc_27682_ (cap=0.00112 pF, slew=0.01992 ns)
+  _cell_33443_ (SC28_NR2OPTIBD1_LVT)              0.01951   0.50991 r
+    net: _abc_27683_ (cap=0.00129 pF, slew=0.02191 ns)
+  _cell_33457_ (SC28_NR2OPTIBD1_LVT)              0.01491   0.52482 f
+    net: _abc_27697_ (cap=0.00160 pF, slew=0.01669 ns)
+  _cell_33458_ (SC28_OAI21D2_LVT)                 0.01298   0.53781 r
+    net: _abc_27698_ (cap=0.00062 pF, slew=0.01384 ns)
+  _cell_33459_ (SC28_AOI21D1_LVT)                 0.01945   0.55725 f
+    net: _abc_27699_ (cap=0.00062 pF, slew=0.02067 ns)
+  _cell_33463_ (SC28_AOI21D1_LVT)                 0.02339   0.58064 r
+    net: _abc_27703_ (cap=0.00107 pF, slew=0.02283 ns)
+  _cell_33464_ (SC28_OAI21D2_LVT)                 0.03321   0.61386 f
+    net: _abc_27704_ (cap=0.00500 pF, slew=0.04226 ns)
+  data arrival time                                            0.61386
+
+  clock clk (rise edge)                              0.76923   0.76923
+  clock uncertainty                                 -0.03000   0.73923
+  output external delay                             -0.10000   0.63923
+  data required time                                           0.63923
+  --------------------------------------------------------------------
+  slack (MET)                                                  0.02537
+
+  Startpoint: mulDataModule__r_1426_reg
+  Endpoint:   io_out_bits_data[45]
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  mulDataModule__r_1426_reg (SC28_EDFQD2_LVT)     0.06020   0.06020 f
+    net: mulDataModule__r_1426 (cap=0.00217 pF, slew=0.01208 ns)
+  _fa_40711_ (SC28_FA1D1_LVT)                     0.07749   0.13769 r
+    net: _xor_21978_ (cap=0.00142 pF, slew=0.01984 ns)
+  _fa_40712_ (SC28_FA1D1_LVT)                     0.06619   0.20388 f
+    net: _xor_21983_ (cap=0.00142 pF, slew=0.01899 ns)
+  _fa_40784_ (SC28_FA1D1_LVT)                     0.07226   0.27615 r
+    net: _xor_22525_ (cap=0.00163 pF, slew=0.02059 ns)
+  _cell_32341_ (SC28_OR2D2_LVT)                   0.02982   0.30596 r
+    net: _abc_26581_ (cap=0.00292 pF, slew=0.01359 ns)
+  _cell_32414_ (SC28_IND2D2_LVT)                  0.01638   0.32235 f
+    net: _abc_26654_ (cap=0.00231 pF, slew=0.01930 ns)
+  _cell_32418_ (SC28_NR2OPTIBD1_LVT)              0.01733   0.33967 r
+    net: _abc_26658_ (cap=0.00122 pF, slew=0.02013 ns)
+  _cell_32421_ (SC28_ND3D1_LVT)                   0.03647   0.37614 f
+    net: _abc_26661_ (cap=0.00261 pF, slew=0.05233 ns)
+  _cell_32593_ (SC28_NR2OPTIBD1_LVT)              0.02243   0.39858 r
+    net: _abc_26833_ (cap=0.00099 pF, slew=0.02451 ns)
+  _cell_32600_ (SC28_INR4D0_LVT)                  0.04525   0.44383 r
+    net: _abc_26840_ (cap=0.00058 pF, slew=0.03992 ns)
+  _cell_32601_ (SC28_NR2OPTIBD1_LVT)              0.02060   0.46443 f
+    net: _abc_26841_ (cap=0.00206 pF, slew=0.02334 ns)
+  _cell_33176_ (SC28_OAI31D1_LVT)                 0.02723   0.49166 r
+    net: _abc_27416_ (cap=0.00161 pF, slew=0.03576 ns)
+  _cell_33190_ (SC28_IOA21D1_LVT)                 0.03451   0.52617 r
+    net: _abc_27430_ (cap=0.00160 pF, slew=0.01762 ns)
+  _cell_33191_ (SC28_OAI21D2_LVT)                 0.01220   0.53837 f
+    net: _abc_27431_ (cap=0.00062 pF, slew=0.01426 ns)
+  _cell_33192_ (SC28_AOI21D1_LVT)                 0.02401   0.56239 r
+    net: _abc_27432_ (cap=0.00062 pF, slew=0.02063 ns)
+  _cell_33195_ (SC28_AOI31D1_LVT)                 0.01811   0.58050 f
+    net: _abc_27435_ (cap=0.00107 pF, slew=0.01869 ns)
+  _cell_33196_ (SC28_OAI21D2_LVT)                 0.03147   0.61197 r
+    net: _abc_27436_ (cap=0.00500 pF, slew=0.03601 ns)
+  data arrival time                                            0.61197
+
+  clock clk (rise edge)                              0.76923   0.76923
+  clock uncertainty                                 -0.03000   0.73923
+  output external delay                             -0.10000   0.63923
+  data required time                                           0.63923
+  --------------------------------------------------------------------
+  slack (MET)                                                  0.02726
+
+  Startpoint: mulDataModule__r_1445_reg
+  Endpoint:   io_out_bits_data[39]
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  mulDataModule__r_1445_reg (SC28_EDFQD2_LVT)     0.06020   0.06020 f
+    net: mulDataModule__r_1445 (cap=0.00217 pF, slew=0.01208 ns)
+  _fa_40719_ (SC28_FA1D1_LVT)                     0.07749   0.13769 r
+    net: _xor_22018_ (cap=0.00142 pF, slew=0.01984 ns)
+  _fa_40720_ (SC28_FA1D1_LVT)                     0.06926   0.20694 f
+    net: _xor_22023_ (cap=0.00209 pF, slew=0.02245 ns)
+  _fa_40787_ (SC28_FA1D1_LVT)                     0.08254   0.28949 r
+    net: _xor_22542_ (cap=0.00213 pF, slew=0.02358 ns)
+  _cell_32457_ (SC28_ND3OPTPAD1_LVT)              0.02456   0.31405 f
+    net: _abc_26697_ (cap=0.00154 pF, slew=0.02963 ns)
+  _cell_32514_ (SC28_AOI21D1_LVT)                 0.02298   0.33703 r
+    net: _abc_26754_ (cap=0.00121 pF, slew=0.02591 ns)
+  _cell_32553_ (SC28_AOI21D1_LVT)                 0.02308   0.36011 f
+    net: _abc_26793_ (cap=0.00157 pF, slew=0.02746 ns)
+  _cell_32623_ (SC28_OAI21D1P5_LVT)               0.01651   0.37661 r
+    net: _abc_26863_ (cap=0.00127 pF, slew=0.01789 ns)
+  _cell_32626_ (SC28_AO21D1_LVT)                  0.02323   0.39984 r
+    net: _abc_26866_ (cap=0.00116 pF, slew=0.01191 ns)
+  _cell_32902_ (SC28_AO21D1_LVT)                  0.02606   0.42590 r
+    net: _abc_27142_ (cap=0.00178 pF, slew=0.01535 ns)
+  _cell_32905_ (SC28_AOI21D2_LVT)                 0.01365   0.43955 f
+    net: _abc_27145_ (cap=0.00207 pF, slew=0.01477 ns)
+  _cell_32924_ (SC28_OAI21D1P5_LVT)               0.01612   0.45567 r
+    net: _abc_27164_ (cap=0.00167 pF, slew=0.01843 ns)
+  _cell_32925_ (SC28_XNR2OPTND2_LVT)              0.02194   0.47761 r
+    net: _abc_27165_ (cap=0.00104 pF, slew=0.02148 ns)
+  _cell_32926_ (SC28_MOAI22D2_LVT)                0.03406   0.51167 f
+    net: _abc_27166_ (cap=0.00597 pF, slew=0.04573 ns)
+  _cell_32927_ (SC28_ND2OPTIBD2_LVT)              0.02489   0.53657 r
+    net: _abc_27167_ (cap=0.00261 pF, slew=0.02731 ns)
+  _hfn_buf_40848_ (SC28_BUFFD1P5_LVT)             0.04066   0.57723 r
+    net: _hfn_33114_ (cap=0.01009 pF, slew=0.03518 ns)
+  _cell_33078_ (SC28_OAI21D2_LVT)                 0.03350   0.61073 f
+    net: _abc_27318_ (cap=0.00500 pF, slew=0.03901 ns)
+  data arrival time                                            0.61073
+
+  clock clk (rise edge)                              0.76923   0.76923
+  clock uncertainty                                 -0.03000   0.73923
+  output external delay                             -0.10000   0.63923
+  data required time                                           0.63923
+  --------------------------------------------------------------------
+  slack (MET)                                                  0.02850
+
+  Startpoint: mulDataModule__r_1445_reg
+  Endpoint:   io_out_bits_data[46]
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  mulDataModule__r_1445_reg (SC28_EDFQD2_LVT)     0.06020   0.06020 f
+    net: mulDataModule__r_1445 (cap=0.00217 pF, slew=0.01208 ns)
+  _fa_40719_ (SC28_FA1D1_LVT)                     0.07749   0.13769 r
+    net: _xor_22018_ (cap=0.00142 pF, slew=0.01984 ns)
+  _fa_40720_ (SC28_FA1D1_LVT)                     0.06926   0.20694 f
+    net: _xor_22023_ (cap=0.00209 pF, slew=0.02245 ns)
+  _fa_40787_ (SC28_FA1D1_LVT)                     0.08254   0.28949 r
+    net: _xor_22542_ (cap=0.00213 pF, slew=0.02358 ns)
+  _cell_32457_ (SC28_ND3OPTPAD1_LVT)              0.02456   0.31405 f
+    net: _abc_26697_ (cap=0.00154 pF, slew=0.02963 ns)
+  _cell_32514_ (SC28_AOI21D1_LVT)                 0.02298   0.33703 r
+    net: _abc_26754_ (cap=0.00121 pF, slew=0.02591 ns)
+  _cell_32553_ (SC28_AOI21D1_LVT)                 0.02308   0.36011 f
+    net: _abc_26793_ (cap=0.00157 pF, slew=0.02746 ns)
+  _cell_32623_ (SC28_OAI21D1P5_LVT)               0.01651   0.37661 r
+    net: _abc_26863_ (cap=0.00127 pF, slew=0.01789 ns)
+  _cell_32626_ (SC28_AO21D1_LVT)                  0.02323   0.39984 r
+    net: _abc_26866_ (cap=0.00116 pF, slew=0.01191 ns)
+  _cell_32902_ (SC28_AO21D1_LVT)                  0.02606   0.42590 r
+    net: _abc_27142_ (cap=0.00178 pF, slew=0.01535 ns)
+  _cell_32905_ (SC28_AOI21D2_LVT)                 0.01365   0.43955 f
+    net: _abc_27145_ (cap=0.00207 pF, slew=0.01477 ns)
+  _cell_32924_ (SC28_OAI21D1P5_LVT)               0.01612   0.45567 r
+    net: _abc_27164_ (cap=0.00167 pF, slew=0.01843 ns)
+  _cell_32925_ (SC28_XNR2OPTND2_LVT)              0.02194   0.47761 r
+    net: _abc_27165_ (cap=0.00104 pF, slew=0.02148 ns)
+  _cell_32926_ (SC28_MOAI22D2_LVT)                0.03406   0.51167 f
+    net: _abc_27166_ (cap=0.00597 pF, slew=0.04573 ns)
+  _cell_32927_ (SC28_ND2OPTIBD2_LVT)              0.02489   0.53657 r
+    net: _abc_27167_ (cap=0.00261 pF, slew=0.02731 ns)
+  _hfn_buf_40846_ (SC28_BUFFD1P5_LVT)             0.04066   0.57723 r
+    net: _hfn_33112_ (cap=0.01009 pF, slew=0.03518 ns)
+  _cell_33221_ (SC28_OAI21D2_LVT)                 0.03350   0.61073 f
+    net: _abc_27461_ (cap=0.00500 pF, slew=0.03901 ns)
+  data arrival time                                            0.61073
+
+  clock clk (rise edge)                              0.76923   0.76923
+  clock uncertainty                                 -0.03000   0.73923
+  output external delay                             -0.10000   0.63923
+  data required time                                           0.63923
+  --------------------------------------------------------------------
+  slack (MET)                                                  0.02850
+
+  Startpoint: mulDataModule__r_1445_reg
+  Endpoint:   io_out_bits_data[35]
+  Path Group: clk
+  Path Type:  max
+
+  Point                                              Incr       Path
+  --------------------------------------------------------------------
+  mulDataModule__r_1445_reg (SC28_EDFQD2_LVT)     0.06020   0.06020 f
+    net: mulDataModule__r_1445 (cap=0.00217 pF, slew=0.01208 ns)
+  _fa_40719_ (SC28_FA1D1_LVT)                     0.07749   0.13769 r
+    net: _xor_22018_ (cap=0.00142 pF, slew=0.01984 ns)
+  _fa_40720_ (SC28_FA1D1_LVT)                     0.06926   0.20694 f
+    net: _xor_22023_ (cap=0.00209 pF, slew=0.02245 ns)
+  _fa_40787_ (SC28_FA1D1_LVT)                     0.08254   0.28949 r
+    net: _xor_22542_ (cap=0.00213 pF, slew=0.02358 ns)
+  _cell_32457_ (SC28_ND3OPTPAD1_LVT)              0.02456   0.31405 f
+    net: _abc_26697_ (cap=0.00154 pF, slew=0.02963 ns)
+  _cell_32514_ (SC28_AOI21D1_LVT)                 0.02298   0.33703 r
+    net: _abc_26754_ (cap=0.00121 pF, slew=0.02591 ns)
+  _cell_32553_ (SC28_AOI21D1_LVT)                 0.02308   0.36011 f
+    net: _abc_26793_ (cap=0.00157 pF, slew=0.02746 ns)
+  _cell_32623_ (SC28_OAI21D1P5_LVT)               0.01651   0.37661 r
+    net: _abc_26863_ (cap=0.00127 pF, slew=0.01789 ns)
+  _cell_32626_ (SC28_AO21D1_LVT)                  0.02323   0.39984 r
+    net: _abc_26866_ (cap=0.00116 pF, slew=0.01191 ns)
+  _cell_32902_ (SC28_AO21D1_LVT)                  0.02606   0.42590 r
+    net: _abc_27142_ (cap=0.00178 pF, slew=0.01535 ns)
+  _cell_32905_ (SC28_AOI21D2_LVT)                 0.01365   0.43955 f
+    net: _abc_27145_ (cap=0.00207 pF, slew=0.01477 ns)
+  _cell_32924_ (SC28_OAI21D1P5_LVT)               0.01612   0.45567 r
+    net: _abc_27164_ (cap=0.00167 pF, slew=0.01843 ns)
+  _cell_32925_ (SC28_XNR2OPTND2_LVT)              0.02194   0.47761 r
+    net: _abc_27165_ (cap=0.00104 pF, slew=0.02148 ns)
+  _cell_32926_ (SC28_MOAI22D2_LVT)                0.03406   0.51167 f
+    net: _abc_27166_ (cap=0.00597 pF, slew=0.04573 ns)
+  _cell_32927_ (SC28_ND2OPTIBD2_LVT)              0.02489   0.53657 r
+    net: _abc_27167_ (cap=0.00261 pF, slew=0.02731 ns)
+  _hfn_buf_40848_ (SC28_BUFFD1P5_LVT)             0.04066   0.57723 r
+    net: _hfn_33114_ (cap=0.01009 pF, slew=0.03518 ns)
+  _cell_33002_ (SC28_OAI21D2_LVT)                 0.03350   0.61073 f
+    net: _abc_27242_ (cap=0.00500 pF, slew=0.03901 ns)
+  data arrival time                                            0.61073
+
+  clock clk (rise edge)                              0.76923   0.76923
+  clock uncertainty                                 -0.03000   0.73923
+  output external delay                             -0.10000   0.63923
+  data required time                                           0.63923
+  --------------------------------------------------------------------
+  slack (MET)                                                  0.02850
+

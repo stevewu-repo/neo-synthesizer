@@ -1,0 +1,27 @@
+****************************************
+Report : qor
+Design : wally_rv64gc_soc_core
+Tool   : Neo Synthesizer
+****************************************
+
+Timing Path Group 'clk'
+-----------------------------------
+Levels of Logic:              56
+Critical Path Length:         3.66329
+Critical Path Slack:          0.21671
+Total Negative Slack:         0.00000
+No. of Violating Paths:       0
+
+Cell Count
+-----------------------------------
+Leaf Cell Count:              188826
+Combinational Cell Count:     156684
+Sequential Cell Count:        32062
+Macro Cell Count:             80
+
+Area
+-----------------------------------
+Combinational Area:           115070.13000
+Noncombinational Area:        62081.46000
+Macro/Black Box Area:         916953.06280
+Cell Area:                    1094104.65280
