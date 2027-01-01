@@ -153,6 +153,7 @@ void TclShell::register_commands() {
         "set_max_capacitance", "set_max_area", "set_dont_use",
         "set_fix_multiple_port_nets",
         "set_false_path", "set_multicycle_path", "set_max_delay", "set_min_delay",
+        "group_path",
         "read_sdc",
         // Synthesis & formal
         "compile", "compile_ultra", "change_names", "verify_equiv",
@@ -1516,6 +1517,57 @@ int TclShell::dispatch_command(const std::string& cmd,
         return flush_redir() ? TCL_OK : TCL_ERROR;
     }
 
+    if (cmd == "group_path") {
+        sta::PathGroupDef pg;
+        bool is_default = false;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "-name" && i + 1 < args.size()) {
+                pg.name = args[++i];
+            } else if (args[i] == "-from" && i + 1 < args.size()) {
+                for (const auto& s : expand_arg_items(args[++i])) pg.from_patterns.push_back(s);
+            } else if (args[i] == "-to" && i + 1 < args.size()) {
+                for (const auto& s : expand_arg_items(args[++i])) pg.to_patterns.push_back(s);
+            } else if (args[i] == "-through" && i + 1 < args.size()) {
+                ++i;
+            } else if (args[i] == "-weight" && i + 1 < args.size()) {
+                double w = 1.0;
+                if (!parse_double(args[++i], w) || w <= 0.0) {
+                    return fail("group_path: -weight must be a positive number");
+                }
+                pg.weight = w;
+            } else if (args[i] == "-critical_range" && i + 1 < args.size()) {
+                double cr = 0.0;
+                if (!parse_double(args[++i], cr) || cr < 0.0) {
+                    return fail("group_path: -critical_range must be non-negative");
+                }
+                pg.critical_range_ns = cr;
+            } else if (args[i] == "-default") {
+                is_default = true;
+            }
+        }
+        if (is_default) {
+            if (!pg.name.empty()) {
+                constraints_.path_groups.erase(
+                    std::remove_if(constraints_.path_groups.begin(), constraints_.path_groups.end(),
+                                   [&](const sta::PathGroupDef& d) { return d.name == pg.name; }),
+                    constraints_.path_groups.end());
+            } else {
+                constraints_.path_groups.clear();
+            }
+            last_sta_.reset();
+            tcl_res = "1";
+            return flush_redir() ? TCL_OK : TCL_ERROR;
+        }
+        if (pg.name.empty()) return fail("usage: group_path -name <group> [-from ...] [-to ...] [-weight W] [-critical_range R]");
+        os << "[SDC] group_path '" << pg.name << "' (weight=" << pg.weight;
+        if (pg.critical_range_ns > 0.0) os << ", critical_range=" << pg.critical_range_ns << " ns";
+        os << ")\n";
+        constraints_.path_groups.push_back(std::move(pg));
+        last_sta_.reset();
+        tcl_res = "1";
+        return flush_redir() ? TCL_OK : TCL_ERROR;
+    }
+
     if (cmd == "source") {
         if (args.size() < 2) return fail("usage: source <file>");
         auto r = eval_file(args.back());
@@ -1588,6 +1640,7 @@ int TclShell::dispatch_command(const std::string& cmd,
         uint32_t max_paths = 1;
         int sig_digits = 4;
         bool show_nets = false;
+        std::string group_filter;
         for (size_t i = 1; i < args.size(); ++i) {
             if (args[i] == "-max_paths" && i + 1 < args.size()) {
                 int v = 1;
@@ -1595,6 +1648,8 @@ int TclShell::dispatch_command(const std::string& cmd,
             } else if (args[i] == "-significant_digits" && i + 1 < args.size()) {
                 int v = 4;
                 if (parse_int(args[++i], v)) sig_digits = v;
+            } else if (args[i] == "-group" && i + 1 < args.size()) {
+                group_filter = args[++i];
             } else if (args[i] == "-nets" || args[i] == "-input_pins") {
                 show_nets = true;
             } else if (args[i] == "-delay_type" || args[i] == "-path_type" ||
@@ -1604,7 +1659,7 @@ int TclShell::dispatch_command(const std::string& cmd,
         }
         std::string err_msg;
         if (!ensure_sta_report(err_msg)) return fail(err_msg);
-        os << last_sta_->format_report_timing(max_paths, sig_digits, show_nets);
+        os << last_sta_->format_report_timing(max_paths, sig_digits, show_nets, group_filter);
         tcl_res = "1";
         return flush_redir() ? TCL_OK : TCL_ERROR;
     }

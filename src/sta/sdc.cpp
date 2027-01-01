@@ -51,11 +51,21 @@ std::string strip_bit_index(const std::string& name) {
     return pos == std::string::npos ? name : name.substr(0, pos);
 }
 
+std::string strip_pin_suffix(const std::string& name) {
+    auto pos = name.find('/');
+    return pos == std::string::npos ? name : name.substr(0, pos);
+}
+
 bool matches_any_pattern(const std::vector<std::string>& pats, const std::string& name) {
     if (pats.empty()) return true; // unspecified -from / -to matches anything
     const std::string base = strip_bit_index(name);
+    const std::string cell = strip_pin_suffix(name);
+    const std::string cell_base = strip_bit_index(cell);
     for (const auto& p : pats) {
-        if (sdc_glob_match(p, name) || sdc_glob_match(p, base)) return true;
+        if (sdc_glob_match(p, name) || sdc_glob_match(p, base) ||
+            sdc_glob_match(p, cell) || sdc_glob_match(p, cell_base)) {
+            return true;
+        }
     }
     return false;
 }
@@ -203,6 +213,50 @@ std::optional<double> TimingConstraints::max_delay_override(const std::string& f
     return val;
 }
 
+ResolvedPathGroup TimingConstraints::resolve_path_group(const std::string& from_name,
+                                                        const std::string& to_name,
+                                                        bool start_is_port,
+                                                        bool end_is_port) const {
+    // 1. Check explicit user-defined group_path rules with -from/-to (last match wins, matching DC).
+    for (auto it = path_groups.rbegin(); it != path_groups.rend(); ++it) {
+        const auto& pg = *it;
+        if (pg.from_patterns.empty() && pg.to_patterns.empty()) continue;
+        if (matches_any_pattern(pg.from_patterns, from_name) &&
+            matches_any_pattern(pg.to_patterns, to_name)) {
+            return {pg.name, pg.weight, pg.critical_range_ns, true};
+        }
+    }
+
+    // 2. Automatic default group by endpoint/startpoint topology.
+    std::string def_name;
+    if (!start_is_port && !end_is_port) {
+        def_name = "reg2reg";
+    } else if (start_is_port && !end_is_port) {
+        def_name = "in2reg";
+    } else if (!start_is_port && end_is_port) {
+        def_name = "reg2out";
+    } else {
+        def_name = "in2out";
+    }
+
+    // 3. Apply any weight/critical_range override targeting this default group name (no -from/-to).
+    for (auto it = path_groups.rbegin(); it != path_groups.rend(); ++it) {
+        const auto& pg = *it;
+        if (!pg.from_patterns.empty() || !pg.to_patterns.empty()) continue;
+        if (pg.name == def_name) {
+            return {def_name, pg.weight, pg.critical_range_ns, true};
+        }
+    }
+    return {def_name, 1.0, 0.0, false};
+}
+
+bool TimingConstraints::has_weighted_path_groups() const {
+    for (const auto& pg : path_groups) {
+        if (std::abs(pg.weight - 1.0) > 1e-6) return true;
+    }
+    return false;
+}
+
 std::string TimingConstraints::summary() const {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(5);
@@ -219,6 +273,7 @@ std::string TimingConstraints::summary() const {
     }
     oss << "Constrained ports : " << ports.size() << "\n";
     oss << "Timing exceptions : " << exceptions.size() << "\n";
+    oss << "Path groups       : " << path_groups.size() << "\n";
     if (max_fanout) oss << "Max fanout        : " << *max_fanout << "\n";
     if (max_transition_ns) oss << "Max transition    : " << *max_transition_ns << " ns\n";
     if (max_capacitance_pf) oss << "Max capacitance   : " << *max_capacitance_pf << " pF\n";
@@ -375,6 +430,25 @@ std::string TimingConstraints::to_sdc(
         }
         if (!ex.to_patterns.empty()) {
             oss << " -to " << format_exception_targets(ex.to_patterns, design_ports);
+        }
+        oss << "\n";
+    }
+
+    // 3b. Path groups
+    if (!path_groups.empty()) oss << "\n";
+    for (const auto& pg : path_groups) {
+        oss << "group_path -name {" << pg.name << "}";
+        if (!pg.from_patterns.empty()) {
+            oss << " -from " << format_exception_targets(pg.from_patterns, design_ports);
+        }
+        if (!pg.to_patterns.empty()) {
+            oss << " -to " << format_exception_targets(pg.to_patterns, design_ports);
+        }
+        if (std::abs(pg.weight - 1.0) > 1e-6) {
+            oss << " -weight " << format_sdc_double(pg.weight);
+        }
+        if (pg.critical_range_ns > 0.0) {
+            oss << " -critical_range " << format_sdc_double(pg.critical_range_ns);
         }
         oss << "\n";
     }

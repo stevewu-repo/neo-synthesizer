@@ -399,14 +399,18 @@ void GuiServer::handle_client(int client_fd) {
             int v = std::atoi(params["max"].c_str());
             if (v > 0 && v <= 200) max_p = static_cast<uint32_t>(v);
         }
-        send_http_text(client_fd, "200 OK", "application/json", build_paths_json(max_p));
+        std::string grp = params.count("group") ? params["group"] : "";
+        if (grp == "ALL") grp.clear();
+        send_http_text(client_fd, "200 OK", "application/json", build_paths_json(max_p, grp));
     } else if (path == "/api/cone") {
         int path_idx = -1;
         if (params.count("path")) path_idx = std::atoi(params["path"].c_str());
         std::string cell_q = params.count("cell") ? params["cell"] : "";
+        std::string grp = params.count("group") ? params["group"] : "";
+        if (grp == "ALL") grp.clear();
         int depth = 2;
         if (params.count("depth")) depth = std::clamp(std::atoi(params["depth"].c_str()), 0, 5);
-        send_http_text(client_fd, "200 OK", "application/json", build_cone_json(path_idx, cell_q, depth));
+        send_http_text(client_fd, "200 OK", "application/json", build_cone_json(path_idx, cell_q, depth, grp));
     } else if (path == "/api/overview_meta") {
         send_http_text(client_fd, "200 OK", "application/json", build_overview_meta_json());
     } else if (path == "/api/overview") {
@@ -689,51 +693,74 @@ std::string GuiServer::build_summary_json() {
                 << "\",\"count\":" << tc[i].second << "}";
         }
     }
-    oss << "]}";
-    return oss.str();
-}
-
-std::string GuiServer::build_paths_json(uint32_t max_paths) {
-    std::lock_guard<std::mutex> lk(mu_);
-    const sta::StaReport* rep = ctx_.sta_report;
-    std::ostringstream oss;
-    oss << "{\"paths\":[";
+    oss << "],\"path_groups\":[";
     if (rep) {
-        size_t lim = std::min<size_t>(max_paths, rep->top_paths.size());
-        for (size_t i = 0; i < lim; ++i) {
-            const auto& tp = rep->top_paths[i];
+        for (size_t i = 0; i < rep->path_groups.size(); ++i) {
+            const auto& pg = rep->path_groups[i];
             if (i > 0) oss << ",";
-            oss << "{\"index\":" << i
-                << ",\"startpoint\":\"" << json_escape(tp.startpoint) << "\""
-                << ",\"endpoint\":\"" << json_escape(tp.endpoint) << "\""
-                << ",\"clock\":\"" << json_escape(tp.clock_name) << "\""
-                << ",\"period_ns\":" << json_num(tp.clock_period_ns)
-                << ",\"arrival_ns\":" << json_num(tp.data_arrival_ns)
-                << ",\"required_ns\":" << json_num(tp.data_required_ns)
-                << ",\"slack_ns\":" << json_num(tp.slack_ns)
-                << ",\"levels\":" << tp.steps.size()
-                << ",\"steps\":[";
-            for (size_t s = 0; s < tp.steps.size(); ++s) {
-                const auto& st = tp.steps[s];
-                if (s > 0) oss << ",";
-                oss << "{\"cell\":\"" << json_escape(st.cell_name) << "\""
-                    << ",\"type\":\"" << json_escape(st.cell_type) << "\""
-                    << ",\"signal\":\"" << json_escape(st.signal_name) << "\""
-                    << ",\"delay_ns\":" << json_num(st.stage_delay_ns)
-                    << ",\"wire_delay_ns\":" << json_num(st.wire_delay_ns)
-                    << ",\"arrival_ns\":" << json_num(st.arrival_ns)
-                    << ",\"load_pf\":" << json_num(st.load_cap_pf)
-                    << ",\"slew_ns\":" << json_num(st.output_slew_ns)
-                    << ",\"edge\":\"" << st.transition << "\"}";
-            }
-            oss << "]}";
+            oss << "{\"name\":\"" << json_escape(pg.name) << "\""
+                << ",\"weight\":" << json_num(pg.weight)
+                << ",\"min_slack_ns\":" << json_num(pg.min_slack_ns)
+                << ",\"wns_ns\":" << json_num(pg.wns_ns)
+                << ",\"tns_ns\":" << json_num(pg.tns_ns)
+                << ",\"violating\":" << pg.violating_endpoints
+                << ",\"endpoints\":" << pg.total_endpoints << "}";
         }
     }
     oss << "]}";
     return oss.str();
 }
 
-std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_query, int depth) {
+std::string GuiServer::build_paths_json(uint32_t max_paths, const std::string& group_filter) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const sta::StaReport* rep = ctx_.sta_report;
+    std::ostringstream oss;
+    oss << "{\"paths\":[";
+    if (rep) {
+        const std::vector<sta::TimingPath>* src = &rep->top_paths;
+        if (!group_filter.empty()) {
+            const auto* pg = rep->find_path_group(group_filter);
+            src = pg ? &pg->top_paths : nullptr;
+        }
+        if (src) {
+            size_t lim = std::min<size_t>(max_paths, src->size());
+            for (size_t i = 0; i < lim; ++i) {
+                const auto& tp = (*src)[i];
+                if (i > 0) oss << ",";
+                oss << "{\"index\":" << i
+                    << ",\"startpoint\":\"" << json_escape(tp.startpoint) << "\""
+                    << ",\"endpoint\":\"" << json_escape(tp.endpoint) << "\""
+                    << ",\"clock\":\"" << json_escape(tp.clock_name) << "\""
+                    << ",\"group\":\"" << json_escape(tp.path_group) << "\""
+                    << ",\"period_ns\":" << json_num(tp.clock_period_ns)
+                    << ",\"arrival_ns\":" << json_num(tp.data_arrival_ns)
+                    << ",\"required_ns\":" << json_num(tp.data_required_ns)
+                    << ",\"slack_ns\":" << json_num(tp.slack_ns)
+                    << ",\"levels\":" << tp.steps.size()
+                    << ",\"steps\":[";
+                for (size_t s = 0; s < tp.steps.size(); ++s) {
+                    const auto& st = tp.steps[s];
+                    if (s > 0) oss << ",";
+                    oss << "{\"cell\":\"" << json_escape(st.cell_name) << "\""
+                        << ",\"type\":\"" << json_escape(st.cell_type) << "\""
+                        << ",\"signal\":\"" << json_escape(st.signal_name) << "\""
+                        << ",\"delay_ns\":" << json_num(st.stage_delay_ns)
+                        << ",\"wire_delay_ns\":" << json_num(st.wire_delay_ns)
+                        << ",\"arrival_ns\":" << json_num(st.arrival_ns)
+                        << ",\"load_pf\":" << json_num(st.load_cap_pf)
+                        << ",\"slew_ns\":" << json_num(st.output_slew_ns)
+                        << ",\"edge\":\"" << st.transition << "\"}";
+                }
+                oss << "]}";
+            }
+        }
+    }
+    oss << "]}";
+    return oss.str();
+}
+
+std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_query, int depth,
+                                       const std::string& group_filter) {
     std::lock_guard<std::mutex> lk(mu_);
     const ir::Module* mod = ctx_.top_module;
     const sta::StaReport* rep = ctx_.sta_report;
@@ -846,6 +873,7 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
     std::unordered_set<uint32_t> selected;
     std::unordered_set<uint32_t> on_path_cells;
     std::vector<uint32_t> path_order;
+    uint32_t capture_cell_id = ir::kInvalidId;
     std::string title;
 
     if (!cell_query.empty()) {
@@ -865,34 +893,44 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
                 }
             }
         }
-    } else if (rep && !rep->top_paths.empty()) {
-        int pidx = std::clamp(path_idx < 0 ? 0 : path_idx, 0, static_cast<int>(rep->top_paths.size()) - 1);
-        const auto& tp = rep->top_paths[static_cast<size_t>(pidx)];
-        title = "Timing Path #" + std::to_string(pidx + 1) + " (" + tp.startpoint + " -> " + tp.endpoint + ")";
-        auto add_name = [&](const std::string& nm) {
-            std::string base = nm;
-            size_t slash = base.find('/');
-            if (slash != std::string::npos) base = base.substr(0, slash);
-            auto it = name_to_cell.find(base);
-            if (it != name_to_cell.end()) {
-                selected.insert(it->second);
-                on_path_cells.insert(it->second);
-                path_order.push_back(it->second);
+    } else if (rep) {
+        const std::vector<sta::TimingPath>* src = &rep->top_paths;
+        if (!group_filter.empty()) {
+            const auto* pg = rep->find_path_group(group_filter);
+            if (pg) src = &pg->top_paths;
+        }
+        if (src && !src->empty()) {
+            int pidx = std::clamp(path_idx < 0 ? 0 : path_idx, 0, static_cast<int>(src->size()) - 1);
+            const auto& tp = (*src)[static_cast<size_t>(pidx)];
+            title = "Timing Path #" + std::to_string(pidx + 1) +
+                    (tp.path_group.empty() ? "" : (" [" + tp.path_group + "]")) +
+                    " (" + tp.startpoint + " -> " + tp.endpoint + ")";
+            auto add_name = [&](const std::string& nm) {
+                std::string base = nm;
+                size_t slash = base.find('/');
+                if (slash != std::string::npos) base = base.substr(0, slash);
+                auto it = name_to_cell.find(base);
+                if (it != name_to_cell.end()) {
+                    selected.insert(it->second);
+                    on_path_cells.insert(it->second);
+                    path_order.push_back(it->second);
+                }
+            };
+            if (const auto* pi = find_port_by_name(tp.startpoint)) {
+                add_port_node(*pi, true, tp.slack_ns, 0.0);
+            } else {
+                add_name(tp.startpoint);
             }
-        };
-        if (const auto* pi = find_port_by_name(tp.startpoint)) {
-            add_port_node(*pi, true, tp.slack_ns, 0.0);
-        } else {
-            add_name(tp.startpoint);
+            for (const auto& st : tp.steps) add_name(st.cell_name);
+            if (const auto* po = find_port_by_name(tp.endpoint)) {
+                add_port_node(*po, true, tp.slack_ns, tp.data_arrival_ns);
+            } else {
+                add_name(tp.endpoint);
+                if (!path_order.empty()) capture_cell_id = path_order.back();
+            }
+            // For critical path views, default to depth=1 neighbor context so side loads/inputs show cleanly.
+            if (depth > 1 && selected.size() > 12) depth = 1;
         }
-        for (const auto& st : tp.steps) add_name(st.cell_name);
-        if (const auto* po = find_port_by_name(tp.endpoint)) {
-            add_port_node(*po, true, tp.slack_ns, tp.data_arrival_ns);
-        } else {
-            add_name(tp.endpoint);
-        }
-        // For critical path views, default to depth=1 neighbor context so side loads/inputs show cleanly.
-        if (depth > 1 && selected.size() > 12) depth = 1;
     }
 
     if (selected.empty()) {
@@ -1012,6 +1050,12 @@ std::string GuiServer::build_cone_json(int path_idx, const std::string& cell_que
                     // Avoid creating back-edges into sequential launch/capture flops that break DAG layering.
                     bool onp = on_path_cells.count(ci) && on_path_cells.count(sc);
                     std::string net_nm = (*b.wire < mod->wires.size()) ? mod->wires[*b.wire].name : "";
+                    // Break Q -> ... -> D self-hold feedback loops from the path's capture flop
+                    // so the capture flop always lays out cleanly at the rightmost column.
+                    if (ci == capture_cell_id) {
+                        edges.push_back({u, v, net_nm, false});
+                        continue;
+                    }
                     edges.push_back({u, v, net_nm, onp});
                     if (classify_cell(mod->cells[sc], ctx_.library) != 1 || onp) {
                         adj[u].push_back(v);

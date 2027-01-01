@@ -260,10 +260,12 @@ NEO_TEST(start_gui_serves_summary_paths_cone_and_overview_over_http) {
     const std::string r_sum = http_get("/api/summary");
     NEO_EXPECT(r_sum.find("200 OK") != std::string::npos);
     NEO_EXPECT(r_sum.find("\"design\":\"alu_acc\"") != std::string::npos);
+    NEO_EXPECT(r_sum.find("\"path_groups\":[") != std::string::npos);
 
     const std::string r_paths = http_get("/api/paths?max=5");
     NEO_EXPECT(r_paths.find("200 OK") != std::string::npos);
     NEO_EXPECT(r_paths.find("\"steps\"") != std::string::npos);
+    NEO_EXPECT(r_paths.find("\"group\":") != std::string::npos);
 
     const std::string r_cone = http_get("/api/cone?path=0&depth=2");
     NEO_EXPECT(r_cone.find("200 OK") != std::string::npos);
@@ -279,5 +281,52 @@ NEO_TEST(start_gui_serves_summary_paths_cone_and_overview_over_http) {
 
     NEO_EXPECT(sh.eval("stop_gui\n").ok);
     NEO_EXPECT(!sh.gui_server()->is_running());
+}
+
+NEO_TEST(group_path_reports_weights_and_sdc_roundtrip) {
+    const std::string lib_path = std::string(NEO_LIBS_DIR) + "/neo_asic_typical.lib";
+    const std::string rtl_path = std::string(NEO_TEST_FIXTURES_DIR) + "/hier_alu_acc.sv";
+    namespace fs = std::filesystem;
+    const fs::path sdc_out = fs::temp_directory_path() / "neo_test_path_groups.sdc";
+    fs::remove(sdc_out);
+
+    std::ostringstream out, err;
+    tcl::TclShell sh(&out, &err);
+    std::ostringstream sc;
+    sc << "read_liberty {" << lib_path << "}\n"
+       << "analyze -format sverilog {" << rtl_path << "}\n"
+       << "elaborate alu_acc\n"
+       << "create_clock -name clk -period 1.50 [get_ports clk]\n"
+       << "set_input_delay 0.15 -max -clock clk [remove_from_collection [all_inputs] [get_ports clk]]\n"
+       << "set_output_delay 0.15 -max -clock clk [all_outputs]\n"
+       << "group_path -name MY_IO_OUT -to [all_outputs] -weight 2.5 -critical_range 0.2\n"
+       << "group_path -name reg2reg -weight 4.0\n"
+       << "compile\n"
+       << "report_qor\n"
+       << "report_timing -group MY_IO_OUT -max_paths 2\n"
+       << "write_sdc {" << sdc_out.string() << "}\n";
+    auto res = sh.eval(sc.str());
+    NEO_EXPECT(res.ok);
+    NEO_EXPECT(out.str().find("Timing Path Group 'MY_IO_OUT'") != std::string::npos);
+    NEO_EXPECT(out.str().find("weight 2.50") != std::string::npos);
+    NEO_EXPECT(out.str().find("Path Group: MY_IO_OUT") != std::string::npos);
+
+    // Verify write_sdc emits valid group_path and round-trips through read_sdc.
+    std::ifstream ifs(sdc_out);
+    std::string sdc_txt((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    NEO_EXPECT(sdc_txt.find("group_path -name {MY_IO_OUT}") != std::string::npos);
+    NEO_EXPECT(sdc_txt.find("-weight 2.5") != std::string::npos);
+
+    std::ostringstream out2, err2;
+    tcl::TclShell sh2(&out2, &err2);
+    std::ostringstream sc2;
+    sc2 << "read_liberty {" << lib_path << "}\n"
+        << "analyze -format sverilog {" << rtl_path << "}\n"
+        << "elaborate alu_acc\n"
+        << "read_sdc {" << sdc_out.string() << "}\n";
+    auto res2 = sh2.eval(sc2.str());
+    NEO_EXPECT(res2.ok);
+    NEO_EXPECT(sh2.constraints().path_groups.size() == 2);
+    fs::remove(sdc_out);
 }
 #endif

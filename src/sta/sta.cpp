@@ -71,30 +71,54 @@ std::string StaReport::to_string() const {
     return oss.str();
 }
 
+const PathGroupReport* StaReport::find_path_group(const std::string& name) const {
+    for (const auto& pg : path_groups) {
+        if (pg.name == name) return &pg;
+    }
+    return nullptr;
+}
+
 std::string StaReport::format_report_timing(uint32_t max_paths,
                                             int sig_digits,
-                                            bool show_nets) const {
+                                            bool show_nets,
+                                            const std::string& group_filter) const {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(std::clamp(sig_digits, 2, 6));
     oss << "****************************************\n"
         << "Report : timing\n"
         << "        -path full\n"
-        << "        -delay max\n"
-        << "        -max_paths " << max_paths << "\n"
+        << "        -delay max\n";
+    if (!group_filter.empty()) {
+        oss << "        -group " << group_filter << "\n";
+    }
+    oss << "        -max_paths " << max_paths << "\n"
         << "Tool   : Neo Synthesizer\n"
         << "****************************************\n\n";
 
-    if (top_paths.empty()) {
+    const std::vector<TimingPath>* src_paths = &top_paths;
+    if (!group_filter.empty()) {
+        const PathGroupReport* pg = find_path_group(group_filter);
+        if (!pg || pg->top_paths.empty()) {
+            oss << "No constrained timing paths found in path group '" << group_filter << "'.\n";
+            return oss.str();
+        }
+        src_paths = &pg->top_paths;
+    }
+
+    if (src_paths->empty()) {
         oss << "No constrained timing paths found.\n";
         return oss.str();
     }
 
-    const size_t count = std::min<size_t>(max_paths, top_paths.size());
+    const size_t count = std::min<size_t>(max_paths, src_paths->size());
     for (size_t idx = 0; idx < count; ++idx) {
-        const auto& tp = top_paths[idx];
+        const auto& tp = (*src_paths)[idx];
+        const std::string grp_label = !tp.path_group.empty()
+                                          ? tp.path_group
+                                          : (tp.clock_name.empty() ? std::string("default") : tp.clock_name);
         oss << "  Startpoint: " << tp.startpoint << "\n"
             << "  Endpoint:   " << tp.endpoint << "\n"
-            << "  Path Group: " << (tp.clock_name.empty() ? "default" : tp.clock_name) << "\n"
+            << "  Path Group: " << grp_label << "\n"
             << "  Path Type:  max\n\n"
             << "  Point                                              Incr       Path\n"
             << "  --------------------------------------------------------------------\n";
@@ -179,18 +203,40 @@ std::string StaReport::format_report_qor(const std::string& design_name) const {
         << "Report : qor\n"
         << "Design : " << design_name << "\n"
         << "Tool   : Neo Synthesizer\n"
-        << "****************************************\n\n"
-        << "Timing Path Group '" << (top_paths.empty() || top_paths[0].clock_name.empty()
-                                        ? "default"
-                                        : top_paths[0].clock_name)
-        << "'\n"
-        << "-----------------------------------\n"
-        << "Levels of Logic:              " << critical_path.size() << "\n"
-        << "Critical Path Length:         " << worst_arrival_ns << "\n"
-        << "Critical Path Slack:          " << min_slack_ns << "\n"
-        << "Total Negative Slack:         " << tns_ns << "\n"
-        << "No. of Violating Paths:       " << violating_endpoints << "\n\n"
-        << "Cell Count\n"
+        << "****************************************\n\n";
+    if (!path_groups.empty()) {
+        for (const auto& pg : path_groups) {
+            oss << "Timing Path Group '" << pg.name << "'";
+            if (std::abs(pg.weight - 1.0) > 1e-6) {
+                oss << " (weight " << std::setprecision(2) << pg.weight << std::setprecision(5) << ")";
+            }
+            oss << "\n"
+                << "-----------------------------------\n"
+                << "Levels of Logic:              " << pg.critical_levels << "\n"
+                << "Critical Path Length:         " << pg.worst_arrival_ns << "\n"
+                << "Critical Path Slack:          " << pg.min_slack_ns << "\n"
+                << "Total Negative Slack:         " << pg.tns_ns << "\n"
+                << "No. of Violating Paths:       " << pg.violating_endpoints << "\n"
+                << "Total Endpoints:              " << pg.total_endpoints << "\n\n";
+        }
+        oss << "Design Summary (All Path Groups)\n"
+            << "-----------------------------------\n"
+            << "Critical Path Slack (WNS):    " << min_slack_ns << "\n"
+            << "Total Negative Slack (TNS):   " << tns_ns << "\n"
+            << "No. of Violating Paths:       " << violating_endpoints << "\n\n";
+    } else {
+        oss << "Timing Path Group '" << (top_paths.empty() || top_paths[0].clock_name.empty()
+                                            ? "default"
+                                            : top_paths[0].clock_name)
+            << "'\n"
+            << "-----------------------------------\n"
+            << "Levels of Logic:              " << critical_path.size() << "\n"
+            << "Critical Path Length:         " << worst_arrival_ns << "\n"
+            << "Critical Path Slack:          " << min_slack_ns << "\n"
+            << "Total Negative Slack:         " << tns_ns << "\n"
+            << "No. of Violating Paths:       " << violating_endpoints << "\n\n";
+    }
+    oss << "Cell Count\n"
         << "-----------------------------------\n"
         << "Leaf Cell Count:              " << (comb_cells + seq_cells + macro_cells) << "\n"
         << "Combinational Cell Count:     " << comb_cells << "\n"
@@ -757,9 +803,22 @@ StaReport analyze(const ir::Module& mod,
         double slack_ns       = 0.0;
         bool is_port          = false;
         CellId seq_cell       = kInvalidId;
+        bool start_is_port    = false;
+        std::string path_group;
+        double group_weight   = 1.0;
+        double crit_range_ns  = 0.0;
     };
     std::vector<Endpoint> endpoints;
     std::unordered_map<BitKey, Rf2, BitKeyHash> required;
+
+    std::unordered_set<std::string> input_port_names;
+    for (const auto& w : mod.wires) {
+        if (w.port_dir != PortDir::Input && w.port_dir != PortDir::InOut) continue;
+        input_port_names.insert(w.name);
+        for (uint32_t b = 0; b < w.width; ++b) {
+            input_port_names.insert(bit_name(mod, BitKey{w.id, b}));
+        }
+    }
 
     auto tighten_req = [&](const BitKey& k, int rf, double r) {
         auto it = required.find(k);
@@ -806,7 +865,8 @@ StaReport analyze(const ir::Module& mod,
                     has_ep  = true;
                     best_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp,
                                start_in_delay.contains(bk) ? start_in_delay[bk][rf] : 0.0,
-                               req, 0.0, out_del, wd_ep, per, sl, true, kInvalidId};
+                               req, 0.0, out_del, wd_ep, per, sl, true, kInvalidId,
+                               false, {}, 1.0, 0.0};
                 }
             }
             if (has_ep) endpoints.push_back(std::move(best_ep));
@@ -858,7 +918,8 @@ StaReport analyze(const ir::Module& mod,
                             has_ep  = true;
                             best_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp,
                                        start_in_delay.contains(bk) ? start_in_delay[bk][rf] : 0.0,
-                                       req, setup, 0.0, wd_ep, per, sl, false, static_cast<CellId>(i)};
+                                       req, setup, 0.0, wd_ep, per, sl, false, static_cast<CellId>(i),
+                                       false, {}, 1.0, 0.0};
                         }
                     }
                     if (has_ep) endpoints.push_back(std::move(best_ep));
@@ -912,7 +973,8 @@ StaReport analyze(const ir::Module& mod,
                     has_ep  = true;
                     best_ep = {bk, static_cast<uint8_t>(rf), ep_name, sp,
                                start_in_delay.contains(bk) ? start_in_delay[bk][rf] : 0.0,
-                               req, setup, 0.0, wd_ep, per, sl, false, static_cast<CellId>(i)};
+                               req, setup, 0.0, wd_ep, per, sl, false, static_cast<CellId>(i),
+                               false, {}, 1.0, 0.0};
                 }
             }
             if (has_ep) endpoints.push_back(std::move(best_ep));
@@ -1063,15 +1125,55 @@ StaReport analyze(const ir::Module& mod,
         if (!inserted && sl < it->second) it->second = sl;
     };
 
-    for (const auto& ep : endpoints) {
+    // Resolve each endpoint's Path Group (custom `group_path` or automatic reg2reg/in2reg/reg2out/in2out).
+    std::map<std::string, std::vector<size_t>> group_ep_indices;
+    std::map<std::string, PathGroupReport> group_map;
+    double weighted_tns = 0.0;
+    double weighted_wns = std::numeric_limits<double>::infinity();
+    bool any_weighted_group = sdc && sdc->has_weighted_path_groups();
+
+    for (size_t ei = 0; ei < endpoints.size(); ++ei) {
+        auto& ep = endpoints[ei];
+        ep.start_is_port = !ep.startpoint.empty() && input_port_names.contains(ep.startpoint);
+        ResolvedPathGroup pg;
+        if (sdc) {
+            pg = sdc->resolve_path_group(ep.startpoint, ep.name, ep.start_is_port, ep.is_port);
+        } else {
+            if (!ep.start_is_port && !ep.is_port) pg.name = "reg2reg";
+            else if (ep.start_is_port && !ep.is_port) pg.name = "in2reg";
+            else if (!ep.start_is_port && ep.is_port) pg.name = "reg2out";
+            else pg.name = "in2out";
+        }
+        ep.path_group    = pg.name;
+        ep.group_weight  = pg.weight;
+        ep.crit_range_ns = pg.critical_range_ns;
+        if (std::abs(pg.weight - 1.0) > 1e-6) any_weighted_group = true;
+
         double at = (arrival.contains(ep.bit) ? arrival[ep.bit][ep.end_rf] : 0.0) + ep.end_wire_ns;
         double eff_arr = at + ep.setup_ns + ep.out_delay_ns;
         if (eff_arr > worst_arr) worst_arr = eff_arr;
         if (ep.slack_ns < -1e-9) {
             tns += ep.slack_ns;
+            weighted_tns += ep.group_weight * ep.slack_ns;
             ++viol;
         }
         if (ep.slack_ns < min_slack) min_slack = ep.slack_ns;
+
+        auto& gr = group_map[ep.path_group];
+        if (gr.name.empty()) {
+            gr.name              = ep.path_group;
+            gr.weight            = ep.group_weight;
+            gr.critical_range_ns = ep.crit_range_ns;
+            gr.min_slack_ns      = std::numeric_limits<double>::infinity();
+        }
+        gr.total_endpoints++;
+        if (eff_arr > gr.worst_arrival_ns) gr.worst_arrival_ns = eff_arr;
+        if (ep.slack_ns < gr.min_slack_ns) gr.min_slack_ns = ep.slack_ns;
+        if (ep.slack_ns < -1e-9) {
+            gr.tns_ns += ep.slack_ns;
+            gr.violating_endpoints++;
+        }
+        group_ep_indices[ep.path_group].push_back(ei);
 
         if (ep.is_port) {
             record_ep_slack("PO:" + ep.name, ep.slack_ns);
@@ -1098,14 +1200,93 @@ StaReport analyze(const ir::Module& mod,
         }
     }
 
+    auto reconstruct_timing_path = [&](const Endpoint& ep) -> TimingPath {
+        std::vector<PathStep> rev_path;
+        BitKey cur = ep.bit;
+        uint8_t cur_rf = ep.end_rf;
+        for (int hops = 0; hops < 256; ++hops) {
+            auto pit = pred.find(cur);
+            if (pit == pred.end() || pit->second[cur_rf].cell == kInvalidId) break;
+            const PredInfo& p = pit->second[cur_rf];
+            const Cell& c = mod.cells[p.cell];
+            rev_path.push_back(PathStep{
+                c.name,
+                c.type_name,
+                bit_name(mod, cur),
+                p.stage_delay,
+                arrival[cur][cur_rf],
+                p.load_pf,
+                p.out_slew,
+                cur_rf == 0 ? 'r' : 'f',
+                p.wire_delay,
+                p.wire_cap,
+            });
+            if (!p.has_pred) break;
+            cur    = p.in_bit;
+            cur_rf = p.in_rf;
+        }
+        std::reverse(rev_path.begin(), rev_path.end());
+
+        TimingPath tp;
+        tp.startpoint           = ep.startpoint;
+        tp.endpoint             = ep.name;
+        tp.clock_name           = primary_clk;
+        tp.path_group           = ep.path_group;
+        tp.path_group_weight    = ep.group_weight;
+        tp.input_delay_ns       = ep.in_delay_ns;
+        tp.output_delay_ns      = ep.out_delay_ns;
+        tp.setup_ns             = ep.setup_ns;
+        tp.clock_uncertainty_ns = eff_unc;
+        tp.clock_period_ns      = ep.eff_period_ns;
+        tp.data_arrival_ns      = (arrival.contains(ep.bit) ? arrival[ep.bit][ep.end_rf] : 0.0) + ep.end_wire_ns;
+        tp.data_required_ns     = ep.required_ns;
+        tp.slack_ns             = ep.slack_ns;
+        tp.startpoint_is_port   = ep.start_is_port;
+        tp.endpoint_is_port     = ep.is_port;
+        tp.steps                = std::move(rev_path);
+        return tp;
+    };
+
+    const uint32_t k_per_group = std::max<uint32_t>(1, cfg.max_paths);
+    for (auto& [gname, gr] : group_map) {
+        if (!std::isfinite(gr.min_slack_ns)) gr.min_slack_ns = eff_period;
+        gr.wns_ns = std::min(0.0, gr.min_slack_ns);
+        double w_sl = (gr.min_slack_ns < 0.0) ? (gr.weight * gr.min_slack_ns) : gr.min_slack_ns;
+        if (w_sl < weighted_wns) weighted_wns = w_sl;
+
+        auto& idxs = group_ep_indices[gname];
+        const size_t kg = std::min<size_t>(k_per_group, idxs.size());
+        if (kg > 0) {
+            std::partial_sort(idxs.begin(), idxs.begin() + static_cast<ptrdiff_t>(kg), idxs.end(),
+                              [&](size_t a, size_t b) { return endpoints[a].slack_ns < endpoints[b].slack_ns; });
+            gr.top_paths.reserve(kg);
+            for (size_t j = 0; j < kg; ++j) {
+                gr.top_paths.push_back(reconstruct_timing_path(endpoints[idxs[j]]));
+            }
+            gr.critical_levels = static_cast<uint32_t>(gr.top_paths.front().steps.size());
+        }
+        rep.path_groups.push_back(std::move(gr));
+    }
+    std::sort(rep.path_groups.begin(), rep.path_groups.end(),
+              [](const PathGroupReport& a, const PathGroupReport& b) {
+                  if (std::abs(a.min_slack_ns - b.min_slack_ns) > 1e-6) {
+                      return a.min_slack_ns < b.min_slack_ns;
+                  }
+                  if (std::abs(a.weight - b.weight) > 1e-6) return a.weight > b.weight;
+                  return a.name < b.name;
+              });
+
     rep.worst_arrival_ns    = worst_arr;
     rep.min_slack_ns        = endpoints.empty() ? eff_period : min_slack;
     rep.wns_ns              = std::min(0.0, rep.min_slack_ns);
     rep.tns_ns              = tns;
+    rep.weighted_wns_ns     = endpoints.empty() ? rep.min_slack_ns : weighted_wns;
+    rep.weighted_tns_ns     = weighted_tns;
+    rep.has_weighted_groups = any_weighted_group;
     rep.violating_endpoints = viol;
     rep.total_endpoints     = static_cast<uint32_t>(endpoints.size());
 
-    // Extract top-K worst endpoints (partial_sort for speed on large designs).
+    // Extract global top-K worst endpoints (partial_sort for speed on large designs).
     const size_t k = std::min<size_t>(std::max<uint32_t>(1, cfg.max_paths), endpoints.size());
     if (k > 0) {
         std::partial_sort(endpoints.begin(), endpoints.begin() + static_cast<ptrdiff_t>(k),
@@ -1113,48 +1294,7 @@ StaReport analyze(const ir::Module& mod,
                           [](const Endpoint& a, const Endpoint& b) { return a.slack_ns < b.slack_ns; });
 
         for (size_t idx = 0; idx < k; ++idx) {
-            const auto& ep = endpoints[idx];
-            std::vector<PathStep> rev_path;
-            BitKey cur = ep.bit;
-            uint8_t cur_rf = ep.end_rf;
-            for (int hops = 0; hops < 256; ++hops) {
-                auto pit = pred.find(cur);
-                if (pit == pred.end() || pit->second[cur_rf].cell == kInvalidId) break;
-                const PredInfo& p = pit->second[cur_rf];
-                const Cell& c = mod.cells[p.cell];
-                rev_path.push_back(PathStep{
-                    c.name,
-                    c.type_name,
-                    bit_name(mod, cur),
-                    p.stage_delay,
-                    arrival[cur][cur_rf],
-                    p.load_pf,
-                    p.out_slew,
-                    cur_rf == 0 ? 'r' : 'f',
-                    p.wire_delay,
-                    p.wire_cap,
-                });
-                if (!p.has_pred) break;
-                cur    = p.in_bit;
-                cur_rf = p.in_rf;
-            }
-            std::reverse(rev_path.begin(), rev_path.end());
-
-            TimingPath tp;
-            tp.startpoint           = ep.startpoint;
-            tp.endpoint             = ep.name;
-            tp.clock_name           = primary_clk;
-            tp.input_delay_ns       = ep.in_delay_ns;
-            tp.output_delay_ns      = ep.out_delay_ns;
-            tp.setup_ns             = ep.setup_ns;
-            tp.clock_uncertainty_ns = eff_unc;
-            tp.clock_period_ns      = ep.eff_period_ns;
-            tp.data_arrival_ns      = (arrival.contains(ep.bit) ? arrival[ep.bit][ep.end_rf] : 0.0) + ep.end_wire_ns;
-            tp.data_required_ns     = ep.required_ns;
-            tp.slack_ns             = ep.slack_ns;
-            tp.endpoint_is_port     = ep.is_port;
-            tp.steps                = std::move(rev_path);
-            rep.top_paths.push_back(std::move(tp));
+            rep.top_paths.push_back(reconstruct_timing_path(endpoints[idx]));
         }
         rep.critical_path = rep.top_paths.front().steps;
     }

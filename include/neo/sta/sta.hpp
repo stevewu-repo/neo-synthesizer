@@ -59,6 +59,8 @@ struct TimingPath {
     std::string startpoint;
     std::string endpoint;
     std::string clock_name;
+    std::string path_group;
+    double path_group_weight    = 1.0;
     double input_delay_ns       = 0.0;
     double output_delay_ns      = 0.0;
     double setup_ns             = 0.0;
@@ -67,8 +69,23 @@ struct TimingPath {
     double data_arrival_ns      = 0.0;
     double data_required_ns     = 0.0;
     double slack_ns             = 0.0;
+    bool startpoint_is_port     = false;
     bool endpoint_is_port       = false;
     std::vector<PathStep> steps;
+};
+
+struct PathGroupReport {
+    std::string name;
+    double weight              = 1.0;
+    double critical_range_ns   = 0.0;
+    double worst_arrival_ns    = 0.0;
+    double min_slack_ns        = 0.0;
+    double wns_ns              = 0.0;
+    double tns_ns              = 0.0;
+    uint32_t violating_endpoints = 0;
+    uint32_t total_endpoints     = 0;
+    uint32_t critical_levels     = 0;
+    std::vector<TimingPath> top_paths;
 };
 
 struct StaReport {
@@ -79,6 +96,9 @@ struct StaReport {
     double min_slack_ns          = 0.0; // positive => timing met with margin; negative => violation
     double wns_ns                = 0.0; // min(0.0, min_slack_ns)
     double tns_ns                = 0.0; // sum of all negative endpoint slacks
+    double weighted_wns_ns       = 0.0; // worst group weight * min(0.0, group_min_slack)
+    double weighted_tns_ns       = 0.0; // sum over violating endpoints of weight * slack
+    bool has_weighted_groups     = false;
     uint32_t violating_endpoints = 0;
     uint32_t total_endpoints     = 0;
     std::string active_wire_load;
@@ -110,12 +130,16 @@ struct StaReport {
     std::unordered_map<std::string, double> endpoint_slacks;
     std::vector<PathStep> critical_path;
     std::vector<TimingPath> top_paths;
+    std::vector<PathGroupReport> path_groups;
     std::vector<std::string> errors;
+
+    const PathGroupReport* find_path_group(const std::string& name) const;
 
     std::string to_string() const;
     std::string format_report_timing(uint32_t max_paths = 1,
                                      int sig_digits = 4,
-                                     bool show_nets = false) const;
+                                     bool show_nets = false,
+                                     const std::string& group_filter = "") const;
     std::string format_report_area(const std::string& design_name) const;
     std::string format_report_qor(const std::string& design_name) const;
 };

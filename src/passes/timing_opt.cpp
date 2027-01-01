@@ -167,6 +167,18 @@ aig::AigLit build_boolexpr_aig(aig::Aig& g,
 }
 
 bool is_better_timing(const sta::StaReport& cand, const sta::StaReport& cur) {
+    if (cand.has_weighted_groups || cur.has_weighted_groups) {
+        if (cand.weighted_wns_ns > cur.weighted_wns_ns + 1e-6) return true;
+        if (cand.weighted_wns_ns >= cur.weighted_wns_ns - 1e-6 &&
+            cand.weighted_tns_ns > cur.weighted_tns_ns + 1e-4) {
+            return true;
+        }
+        if (std::abs(cand.weighted_wns_ns - cur.weighted_wns_ns) <= 1e-6 &&
+            std::abs(cand.weighted_tns_ns - cur.weighted_tns_ns) <= 1e-4) {
+            return cand.min_slack_ns > cur.min_slack_ns + 1e-6;
+        }
+        return false;
+    }
     if (cand.min_slack_ns > cur.min_slack_ns + 1e-6) return true;
     if (cand.min_slack_ns >= cur.min_slack_ns - 1e-6 && cand.tns_ns > cur.tns_ns + 1e-4) {
         return true;

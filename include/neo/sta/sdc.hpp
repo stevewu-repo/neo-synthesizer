@@ -56,11 +56,27 @@ struct TimingException {
     double delay_ns = 0.0;
 };
 
+struct PathGroupDef {
+    std::string name;
+    std::vector<std::string> from_patterns;
+    std::vector<std::string> to_patterns;
+    double weight            = 1.0;
+    double critical_range_ns = 0.0;
+};
+
+struct ResolvedPathGroup {
+    std::string name;
+    double weight            = 1.0;
+    double critical_range_ns = 0.0;
+    bool is_custom           = false;
+};
+
 /// Collected SDC timing and design-rule constraints.
 struct TimingConstraints {
     std::vector<ClockDef> clocks;
     std::unordered_map<std::string, PortConstraint> ports;
     std::vector<TimingException> exceptions;
+    std::vector<PathGroupDef> path_groups;
 
     std::optional<uint32_t> max_fanout;
     std::optional<double> max_transition_ns;
@@ -90,6 +106,11 @@ struct TimingConstraints {
     int setup_multicycle(const std::string& from_name, const std::string& to_name) const;
     std::optional<double> max_delay_override(const std::string& from_name,
                                              const std::string& to_name) const;
+    ResolvedPathGroup resolve_path_group(const std::string& from_name,
+                                         const std::string& to_name,
+                                         bool start_is_port,
+                                         bool end_is_port) const;
+    bool has_weighted_path_groups() const;
 
     std::string summary() const;
 
