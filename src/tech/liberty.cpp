@@ -1791,13 +1791,22 @@ std::optional<HaCellInfo> LibertyLibrary::find_half_adder() const {
     return best;
 }
 
-const LibertyCell* LibertyLibrary::find_clock_gate(bool posedge, uint32_t fanout_hint) const {
-    std::vector<const LibertyCell*> cands;
-    for (const auto& c : cells) {
-        if (c.dont_use || !c.is_clock_gate || !c.icg.has_value()) continue;
-        if (c.icg->posedge != posedge) continue;
-        if (c.icg->clk_pin.empty() || c.icg->enable_pin.empty() || c.icg->out_pin.empty()) continue;
-        cands.push_back(&c);
+const LibertyCell* LibertyLibrary::find_clock_gate(bool posedge,
+                                                   uint32_t fanout_hint,
+                                                   bool allow_dont_use_fallback) const {
+    auto collect = [&](bool ignore_dont_use) {
+        std::vector<const LibertyCell*> out;
+        for (const auto& c : cells) {
+            if ((!ignore_dont_use && c.dont_use) || !c.is_clock_gate || !c.icg.has_value()) continue;
+            if (c.icg->posedge != posedge) continue;
+            if (c.icg->clk_pin.empty() || c.icg->enable_pin.empty() || c.icg->out_pin.empty()) continue;
+            out.push_back(&c);
+        }
+        return out;
+    };
+    std::vector<const LibertyCell*> cands = collect(false);
+    if (cands.empty() && allow_dont_use_fallback) {
+        cands = collect(true);
     }
     if (cands.empty()) return nullptr;
     std::sort(cands.begin(), cands.end(), [](const LibertyCell* a, const LibertyCell* b) {

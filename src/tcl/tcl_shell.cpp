@@ -573,22 +573,47 @@ bool TclShell::run_compile(bool ultra, bool gate_clock, std::ostream& os, std::s
             }
         }
 
-        // Upgrade a ripple adder/CPA to minimum-depth Kogge-Stone when it has >= 2 FA/HA stages
-        // (covers narrow 3..5-bit critical control adders whose 2-FA chain still adds ~250 ps!),
-        // has tight/violating pre-sizing Pass-1 slack (`< +0.25 ns`; Pareto `.genlib` probes can
-        // mask borderline ripple chains by ~100-150 ps, and fixed-drive FA_X1 cannot be upsized
-        // in timing_opt), AND its own carry chain spans >= 4% of the clock period.
+        // 3-tier slack-aware adder promotion:
+        //  - Tier 0 (Ripple): non-critical adders (`min_slack >= 0.15 ns` or tiny carry chain).
+        //  - Tier 1 (Sparse prefix: Brent-Kung for W<=10, Han-Carlson for W>10): log2(W)+1 depth
+        //    at ~50% fewer prefix gates than Kogge-Stone; used when:
+        //      (a) adder is off the worst Pass-1 critical path (`min_slack > prep.min_slack + 0.15*T`),
+        //      (b) projected post-sparse slack is moderate (`>= -0.35*T`, since Pass 1 is pre-sizing), or
+        //      (c) many narrow-to-medium adders (count >= 6, <= 20 FA stages) sit in a datapath array
+        //          (e.g. CORDIC/Viterbi/dot-product) where 12-16 dense Kogge-Stone trees bloat area 2-3x.
+        //  - Tier 2 (Dense Kogge-Stone): deeply violating top-critical adders needing strict log2(W) depth.
         constexpr uint32_t kMinRippleStagesToUpgrade = 2;
         constexpr double kRippleUpgradeSlackNs       = 0.15;
         constexpr double kRippleUpgradeDelayFrac     = 0.04;
+        // Han-Carlson removes ~70% of O(W) ripple carry delay; Pass-1 STA is also pre-sizing.
+        constexpr double kSparseCarryReductionFrac   = 0.70;
+        // Moderate pre-sizing deficit (<= 35% of period) closes cleanly with Han-Carlson + timing_opt.
+        constexpr double kSparseMaxNegSlackFrac      = 0.35;
+        // Adders > 15% of clock period above Pass-1 WNS do not need dense Kogge-Stone.
+        constexpr double kOffCritSparseBandFrac      = 0.15;
+        // Dense adder arrays (>= 6 adders, <= 20 stages each) use Han-Carlson to avoid 2-3x area bloat.
+        constexpr size_t   kAdderArrayMinCount       = 6u;
+        constexpr uint32_t kAdderArrayMaxStages      = 20u;
+        // Keep tiny narrow adders/popcount CSAs (<= 8 FA stages) in `fast_adder_ids` so their
+        // small CSA chains dissolve into ABC (both smaller and faster than rigid FA1 trees).
+        constexpr uint32_t kMinSparseStages          = 9u;
         passes::BitblastConfig bb2;
         bb2.prefer_compact_adders = true;
+        const bool is_dense_adder_array = (adder_stats.size() >= kAdderArrayMinCount);
         for (const auto& [tag, st] : adder_stats) {
             const double chain_delay = (st.max_arr > st.min_arr) ? (st.max_arr - st.min_arr) : 0.0;
             if (st.fa_cnt >= kMinRippleStagesToUpgrade &&
                 st.min_slack < kRippleUpgradeSlackNs &&
                 chain_delay > kRippleUpgradeDelayFrac * eff_clk) {
-                bb2.fast_adder_ids.insert(tag);
+                const double proj_sparse_slack = st.min_slack + kSparseCarryReductionFrac * chain_delay;
+                const bool off_wns = (st.min_slack > prep.min_slack_ns + kOffCritSparseBandFrac * eff_clk);
+                const bool array_med = is_dense_adder_array && (st.fa_cnt <= kAdderArrayMaxStages);
+                if (st.fa_cnt >= kMinSparseStages &&
+                    (off_wns || proj_sparse_slack >= -kSparseMaxNegSlackFrac * eff_clk || array_med)) {
+                    bb2.med_adder_ids.insert(tag);
+                } else {
+                    bb2.fast_adder_ids.insert(tag);
+                }
             }
         }
 
@@ -604,11 +629,12 @@ bool TclShell::run_compile(bool ultra, bool gate_clock, std::ostream& os, std::s
             }
         }
 
-        if (!bb2.fast_adder_ids.empty() || is_large_rtl) {
+        if (!bb2.fast_adder_ids.empty() || !bb2.med_adder_ids.empty() || is_large_rtl) {
+            const size_t total_promoted = bb2.fast_adder_ids.size() + bb2.med_adder_ids.size();
             os << "[ARITH] 2-pass slack-aware adders: promoting " << bb2.fast_adder_ids.size()
-               << " / " << adder_stats.size()
-               << " critical ripple adder(s) to parallel-prefix (keeping "
-               << (adder_stats.size() - bb2.fast_adder_ids.size())
+               << " Kogge-Stone + " << bb2.med_adder_ids.size() << " sparse-prefix / "
+               << adder_stats.size() << " ripple adder(s) (keeping "
+               << (adder_stats.size() - total_promoted)
                << " compact FA/HA adders); " << crit_eps.size() << " / "
                << prep.endpoint_slacks.size() << " critical endpoints\n" << std::flush;
             design_   = std::move(pre_bb_design);

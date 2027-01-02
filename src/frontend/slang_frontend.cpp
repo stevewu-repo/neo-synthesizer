@@ -234,104 +234,16 @@ private:
         while (pow2 < num_elems) { pow2 <<= 1; ++bits; }
 
         SigSpec sel_ext = norm_sel.resized(bits, false);
-
-        // Wide multi-way array reads (e.g. 32x64 regfile/fregfile/TLB/BTB): lower as a
-        // shared hierarchical 1-hot decoder + balanced OR-of-ANDs tree! This naturally maps
-        // to AOI22/AOI222 + ND4 + NR4 (~30% less area and shallower depth than binary muxes).
-        if (num_elems >= 6 && elem_w >= 8 && bits >= 3 && bits <= 8) {
-            std::vector<SigBit> dec = {SigBit::from_const(Bit::One)};
-            // Iterate MSB -> LSB so dec[i] matches exact binary index `i` (not bit-reversed!).
-            for (uint32_t b = bits; b-- > 0;) {
-                SigBit sb = sel_ext.bit(b);
-                WireId nsb_w = mod().add_temp_wire("decn", 1);
-                mod().add_anon_cell("not", CellKind::GNot,
-                                    {{"A", SigSpec(sb)}, {"Y", mod().wire_sig(nsb_w)}});
-                SigBit nsb = SigBit::from_wire(nsb_w, 0);
-
-                std::vector<SigBit> next_dec;
-                const bool last_lvl = (b == 0);
-                next_dec.reserve(last_lvl ? num_elems : dec.size() * 2);
-                for (size_t i = 0; i < dec.size(); ++i) {
-                    const size_t idx0 = i * 2;
-                    const size_t idx1 = i * 2 + 1;
-                    auto mk_and = [&](SigBit a, SigBit c) -> SigBit {
-                        if (a.is_const() && a.constant == Bit::One) return c;
-                        WireId aw = mod().add_temp_wire("dec", 1);
-                        mod().add_anon_cell("and", CellKind::GAnd,
-                                            {{"A", SigSpec(a)}, {"B", SigSpec(c)},
-                                             {"Y", mod().wire_sig(aw)}});
-                        return SigBit::from_wire(aw, 0);
-                    };
-                    if (!last_lvl || idx0 < num_elems) next_dec.push_back(mk_and(dec[i], nsb));
-                    if (!last_lvl || idx1 < num_elems) next_dec.push_back(mk_and(dec[i], sb));
-                }
-                dec = std::move(next_dec);
-            }
-
-            std::vector<SigSpec> terms;
-            terms.reserve(num_elems);
-            for (uint32_t i = 0; i < num_elems; ++i) {
-                SigSpec elem = safe_slice(base, static_cast<int64_t>(i) * elem_w, elem_w);
-                if (elem.is_const()) {
-                    const auto& cbits = elem.as_const().bits;
-                    bool all_zero = true;
-                    for (Bit cb : cbits) {
-                        if (cb != Bit::Zero) { all_zero = false; break; }
-                    }
-                    if (all_zero) continue;
-                }
-                std::vector<SigBit> rep(elem_w, dec[i]);
-                WireId mw = mod().add_temp_wire("amask", elem_w);
-                mod().add_anon_cell("and", CellKind::And,
-                                    {{"A", elem}, {"B", SigSpec::from_bits(rep)},
-                                     {"Y", mod().wire_sig(mw)}});
-                terms.push_back(mod().wire_sig(mw));
-            }
-            if (terms.empty()) return SigSpec::constant(0, elem_w);
-            while (terms.size() > 1) {
-                std::vector<SigSpec> next;
-                next.reserve((terms.size() + 1) / 2);
-                for (size_t i = 0; i < terms.size(); i += 2) {
-                    if (i + 1 < terms.size()) {
-                        WireId ow = mod().add_temp_wire("aor", elem_w);
-                        mod().add_anon_cell("or", CellKind::Or,
-                                            {{"A", terms[i]}, {"B", terms[i + 1]},
-                                             {"Y", mod().wire_sig(ow)}});
-                        next.push_back(mod().wire_sig(ow));
-                    } else {
-                        next.push_back(terms[i]);
-                    }
-                }
-                terms = std::move(next);
-            }
-            return terms[0];
-        }
-
-        std::vector<SigSpec> cur;
-        cur.reserve(pow2);
-        for (uint32_t i = 0; i < num_elems; ++i) {
-            cur.push_back(safe_slice(base, static_cast<int64_t>(i) * elem_w, elem_w));
-        }
-        while (cur.size() < pow2) cur.push_back(SigSpec::constant(0, elem_w));
-
-        for (uint32_t b = 0; b < bits; ++b) {
-            SigSpec sbit = sel_ext.slice(b, 1);
-            std::vector<SigSpec> next;
-            next.reserve(cur.size() / 2);
-            for (size_t i = 0; i < cur.size(); i += 2) {
-                if (cur[i] == cur[i + 1]) {
-                    next.push_back(cur[i]);
-                } else {
-                    WireId mw = mod().add_temp_wire("amux", elem_w);
-                    mod().add_anon_cell("mux", CellKind::Mux,
-                                        {{"A", cur[i]}, {"B", cur[i + 1]},
-                                         {"S", sbit}, {"Y", mod().wire_sig(mw)}});
-                    next.push_back(mod().wire_sig(mw));
-                }
-            }
-            cur = std::move(next);
-        }
-        return cur[0];
+        // Preserve dynamic table reads as a first-class word-level `$dynmux` cell so
+        // `opt_clean_rtl` can CSE and hoist array reads across surrounding mux trees/chains
+        // (`s ? A[i1] : A[i0] -> A[s ? i1 : i0]`) before `bitblast` lowers them to gates.
+        SigSpec table = safe_slice(base, 0, num_elems * elem_w);
+        WireId mw = mod().add_temp_wire("dynmux", elem_w);
+        mod().add_anon_cell("dynmux", CellKind::DynMux,
+                            {{"A", std::move(table)},
+                             {"S", std::move(sel_ext)},
+                             {"Y", mod().wire_sig(mw)}});
+        return mod().wire_sig(mw);
     }
 
     void collect_wires(const slang::ast::Scope& scope,

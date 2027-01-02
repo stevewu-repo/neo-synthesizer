@@ -475,4 +475,161 @@ NEO_TEST(slang_blocking_dynamic_element_select_ssa_and_negated_mul_dp_op_cec) {
     NEO_EXPECT_EQ(eq2.status, formal::EquivStatus::Equivalent);
     NEO_EXPECT_EQ(eq2.checked_output_bits, 7u);
 }
+
+NEO_TEST(opt_clean_dynmux_hoisting_and_sat_cec) {
+    // Verify word-level DynMux index hoisting across:
+    //  (a) round-robin priority-loop crossbar (`mux_w = cond_k ? data_r[idx_k] : mux_w_prev`),
+    //  (b) non-power-of-2 table (6 entries, testing out-of-range zero-padding equivalence),
+    //  (c) direct Mux(T[i0], T[i1], s), inverted guarded polarities, and dual-guarded tree.
+    const auto sv_path = std::filesystem::temp_directory_path() / "neo_test_dynmux_hoist.sv";
+    {
+        std::ofstream ofs(sv_path);
+        ofs << R"SV(
+            module dynmux_hoist_dut (
+                input  logic [7:0]  req,
+                input  logic [2:0]  rr_ptr,
+                input  logic [7:0]  data [0:7],
+                input  logic [7:0]  tbl6 [0:5],
+                input  logic [2:0]  i0, i1, i2, i3,
+                input  logic        s0, s1, v0, v1,
+                output logic [7:0]  gnt_out,
+                output logic [7:0]  rr_data_out,
+                output logic [7:0]  direct_out,
+                output logic [7:0]  tree_out
+            );
+                always_comb begin
+                    // (a) Priority-loop crossbar read (8 chained 8:1 reads -> 1 hoisted 8:1 read)
+                    gnt_out     = 8'd0;
+                    rr_data_out = 8'd0;
+                    for (int k = 0; k < 8; k++) begin
+                        logic [2:0] idx;
+                        idx = rr_ptr + k[2:0];
+                        if (gnt_out == 8'd0 && req[idx]) begin
+                            gnt_out[idx] = 1'b1;
+                            rr_data_out  = data[idx];
+                        end
+                    end
+
+                    // (b) Direct Mux over non-power-of-2 table (6 entries; indices 6,7 -> 0)
+                    direct_out = s0 ? tbl6[i1] : tbl6[i0];
+
+                    // (c) Dual guarded tree with mixed select polarities & non-zero default
+                    begin
+                        logic [7:0] b0, b1;
+                        b0 = v0 ? tbl6[i0] : 8'hA5;
+                        b1 = v1 ? 8'hA5    : tbl6[i2];
+                        tree_out = s1 ? b1 : (s0 ? tbl6[i3] : b0);
+                    end
+                end
+            endmodule
+        )SV";
+    }
+
+    frontend::SlangFrontend fe;
+    frontend::FrontendOptions opts;
+    opts.files = {sv_path.string()};
+    auto f_gold = fe.load(opts);
+    auto f_opt  = fe.load(opts);
+    std::error_code ec;
+    std::filesystem::remove(sv_path, ec);
+    NEO_EXPECT(f_gold.ok && f_opt.ok);
+
+    // Unhoisted gold: proc_lower -> opt_clean (no word_level_share) -> bitblast -> opt_clean.
+    {
+        passes::PassManager pm;
+        pm.add<passes::ProcLowerPass>();
+        pm.add<passes::OptCleanPass>();
+        pm.add<passes::BitblastPass>();
+        pm.add<passes::OptCleanPass>();
+        NEO_EXPECT(pm.run(f_gold.design).ok);
+    }
+
+    // Hoisted opt: proc_lower -> opt_clean (word_level_share=true) -> verify DynMux collapse -> bitblast.
+    {
+        passes::ProcLowerPass pl;
+        NEO_EXPECT(pl.run(f_opt.design).ok);
+
+        auto count_wide_dynmux = [](const ir::Module& m) {
+            size_t cnt = 0;
+            for (const auto& c : m.cells) {
+                if (c.kind == ir::CellKind::DynMux && c.port("Y").width() == 8u) ++cnt;
+            }
+            return cnt;
+        };
+        const ir::Module& top_mod = f_opt.design.modules[*f_opt.design.top_module];
+        const size_t before_dm = count_wide_dynmux(top_mod);
+        NEO_EXPECT(before_dm >= 13u); // 8 (priority loop) + 2 (direct) + 3 (tree) = 13
+
+        passes::OptCleanConfig oc_cfg;
+        oc_cfg.word_level_share = true;
+        passes::OptCleanPass oc(oc_cfg);
+        NEO_EXPECT(oc.run(f_opt.design).ok);
+
+        const size_t after_dm = count_wide_dynmux(top_mod);
+        // 8 priority reads -> 1, 2 direct reads -> 1, 3 tree reads -> 1 (total <= 3).
+        NEO_EXPECT(after_dm <= 3u);
+        NEO_EXPECT(oc.last_stats().word_mux_shared >= 10u);
+
+        passes::BitblastPass bb;
+        passes::OptCleanPass oc2;
+        NEO_EXPECT(bb.run(f_opt.design).ok);
+        NEO_EXPECT(oc2.run(f_opt.design).ok);
+    }
+
+    auto eq = formal::check_equiv(f_gold.design, f_opt.design);
+    NEO_EXPECT_EQ(eq.status, formal::EquivStatus::Equivalent);
+    NEO_EXPECT_EQ(eq.checked_output_bits, 32u);
+}
+
+NEO_TEST(bitblast_three_tier_sparse_prefix_adders_and_sat_cec) {
+    // Verify 3-tier adder promotion: `med_adder_ids` lowers W<=16 adders to Brent-Kung and
+    // W>16 adders to Han-Carlson — strictly fewer gates than Kogge-Stone (`fast_adder_ids`),
+    // zero ripple FA cells, and formally equivalent via SAT CEC across all 48 output bits.
+    auto make_design = []() {
+        ir::Design d;
+        ir::Module& m = d.add_module("adders_3tier");
+        d.top_module = m.id;
+        auto a16 = m.add_wire("a16", 16, ir::PortDir::Input);
+        auto b16 = m.add_wire("b16", 16, ir::PortDir::Input);
+        auto y16 = m.add_wire("y16", 16, ir::PortDir::Output);
+        auto a32 = m.add_wire("a32", 32, ir::PortDir::Input);
+        auto b32 = m.add_wire("b32", 32, ir::PortDir::Input);
+        auto y32 = m.add_wire("y32", 32, ir::PortDir::Output);
+        m.add_anon_cell("add16", ir::CellKind::Add,
+                        {{"A", m.wire_sig(a16)}, {"B", m.wire_sig(b16)}, {"Y", m.wire_sig(y16)}});
+        m.add_anon_cell("add32", ir::CellKind::Add,
+                        {{"A", m.wire_sig(a32)}, {"B", m.wire_sig(b32)}, {"Y", m.wire_sig(y32)}});
+        m.rebuild_indices();
+        return d;
+    };
+
+    ir::Design d_ks     = make_design();
+    ir::Design d_sparse = make_design();
+
+    passes::BitblastConfig cfg_ks;
+    cfg_ks.prefer_compact_adders = true;
+    cfg_ks.fast_adder_ids = {1u, 2u}; // CellId 0 + 1, CellId 1 + 1 -> Kogge-Stone
+
+    passes::BitblastConfig cfg_sp;
+    cfg_sp.prefer_compact_adders = true;
+    cfg_sp.med_adder_ids = {1u, 2u};  // 16b -> Brent-Kung, 32b -> Han-Carlson
+
+    passes::BitblastPass bb_ks(cfg_ks);
+    passes::BitblastPass bb_sp(cfg_sp);
+    NEO_EXPECT(bb_ks.run(d_ks).ok);
+    NEO_EXPECT(bb_sp.run(d_sparse).ok);
+
+    const size_t ks_cells = d_ks.modules[*d_ks.top_module].cells.size();
+    const size_t sp_cells = d_sparse.modules[*d_sparse.top_module].cells.size();
+    size_t sp_fas = 0;
+    for (const auto& c : d_sparse.modules[*d_sparse.top_module].cells) {
+        if (c.kind == ir::CellKind::GFa) ++sp_fas;
+    }
+    NEO_EXPECT_EQ(sp_fas, 0u);
+    NEO_EXPECT(sp_cells < ks_cells * 80 / 100); // >= 20% fewer gates than Kogge-Stone!
+
+    auto eq = formal::check_equiv(d_ks, d_sparse);
+    NEO_EXPECT_EQ(eq.status, formal::EquivStatus::Equivalent);
+    NEO_EXPECT_EQ(eq.checked_output_bits, 48u);
+}
 #endif

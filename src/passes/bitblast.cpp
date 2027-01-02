@@ -316,10 +316,16 @@ bool bitblast_cell(Module& mod, const Cell& c, const BitblastConfig& cfg, PassRe
             constexpr uint32_t kMinCompactAdderWidth = 3;
             constexpr uint32_t kMaxCompactAdderWidth = 32;
             constexpr uint32_t kMaxProbeAdderWidth   = 96; // covers 40..89-bit datapaths without bloating 108b+ FMA
+            // Width threshold separating Brent-Kung (minimal ~2W prefix area for narrow <=10-bit
+            // adders) from Han-Carlson (log2(W)+1 depth at half Kogge-Stone prefix area for >=11-bit).
+            constexpr uint32_t kMaxBrentKungWidth    = 10;
             if (cfg.prefer_compact_adders &&
                 w >= kMinCompactAdderWidth && w <= kMaxProbeAdderWidth) {
                 if (cfg.fast_adder_ids.contains(src_id)) {
                     arch = dw::AdderArch::KoggeStone;
+                } else if (cfg.med_adder_ids.contains(src_id)) {
+                    arch = (w <= kMaxBrentKungWidth) ? dw::AdderArch::BrentKung
+                                                     : dw::AdderArch::HanCarlson;
                 } else if (w <= kMaxCompactAdderWidth || cfg.probe_wide_adders) {
                     arch = dw::AdderArch::Ripple;
                 } else {
@@ -347,10 +353,14 @@ bool bitblast_cell(Module& mod, const Cell& c, const BitblastConfig& cfg, PassRe
             constexpr uint32_t kMinCompactMulCpaWidth = 12;
             constexpr uint32_t kMaxCompactMulCpaWidth = 32;
             constexpr uint32_t kMaxProbeMulCpaWidth   = 96; // covers 40..64-bit critical multipliers
+            constexpr uint32_t kMaxBrentKungMulCpaW  = 10;
             if (cfg.prefer_compact_adders &&
                 w >= kMinCompactMulCpaWidth && w <= kMaxProbeMulCpaWidth) {
                 if (cfg.fast_adder_ids.contains(src_id)) {
                     cpa_arch = dw::AdderArch::KoggeStone;
+                } else if (cfg.med_adder_ids.contains(src_id)) {
+                    cpa_arch = (w <= kMaxBrentKungMulCpaW) ? dw::AdderArch::BrentKung
+                                                           : dw::AdderArch::HanCarlson;
                 } else if (w <= kMaxCompactMulCpaWidth || cfg.probe_wide_adders) {
                     cpa_arch = dw::AdderArch::Ripple;
                     cpa_tag  = src_id;
@@ -432,6 +442,80 @@ bool bitblast_cell(Module& mod, const Cell& c, const BitblastConfig& cfg, PassRe
             SigBit s = c.port("S").bit(0);
             std::vector<SigBit> y(w);
             for (uint32_t i = 0; i < w; ++i) y[i] = gb.g_mux(a[i], b[i], s);
+            mod.connect(c.port("Y"), SigSpec::from_bits(y));
+            return true;
+        }
+
+        case CellKind::DynMux: {
+            const uint32_t elem_w = c.port("Y").width();
+            const uint32_t num_elems = c.port("A").width() / elem_w;
+            auto a_bits = c.port("A").to_bits();
+            auto s_bits = c.port("S").to_bits();
+            const uint32_t bits = static_cast<uint32_t>(s_bits.size());
+
+            // Wide multi-way array reads (e.g. 32x64 regfile/fregfile/TLB/BTB): lower as a
+            // shared hierarchical 1-hot decoder + balanced OR-of-ANDs tree! Maps naturally to
+            // AOI22/AOI222 + ND4 + NR4 (~30% less area and shallower depth than binary muxes).
+            // Thresholds (num_elems >= 6, elem_w >= 8, 3 <= bits <= 8) preserve the exact
+            // sweet spot where shared 1-hot decode amortizes over wide data elements.
+            constexpr uint32_t kMinOneHotElems = 6u;
+            constexpr uint32_t kMinOneHotWidth = 8u;
+            constexpr uint32_t kMinOneHotBits  = 3u;
+            constexpr uint32_t kMaxOneHotBits  = 8u;
+            if (num_elems >= kMinOneHotElems && elem_w >= kMinOneHotWidth &&
+                bits >= kMinOneHotBits && bits <= kMaxOneHotBits) {
+                std::vector<SigBit> dec = {SigBit::from_const(Bit::One)};
+                // Iterate MSB -> LSB so dec[i] matches exact binary index `i`.
+                for (uint32_t b = bits; b-- > 0;) {
+                    SigBit sb = s_bits[b];
+                    SigBit nsb = gb.g_not(sb);
+                    std::vector<SigBit> next_dec;
+                    const bool last_lvl = (b == 0);
+                    next_dec.reserve(last_lvl ? num_elems : dec.size() * 2);
+                    for (size_t i = 0; i < dec.size(); ++i) {
+                        const size_t idx0 = i * 2;
+                        const size_t idx1 = i * 2 + 1;
+                        if (!last_lvl || idx0 < num_elems) next_dec.push_back(gb.g_and(dec[i], nsb));
+                        if (!last_lvl || idx1 < num_elems) next_dec.push_back(gb.g_and(dec[i], sb));
+                    }
+                    dec = std::move(next_dec);
+                }
+
+                std::vector<SigBit> y(elem_w, SigBit::from_const(Bit::Zero));
+                for (uint32_t k = 0; k < elem_w; ++k) {
+                    std::vector<SigBit> terms;
+                    terms.reserve(num_elems);
+                    for (uint32_t i = 0; i < num_elems; ++i) {
+                        SigBit eb = a_bits[static_cast<size_t>(i) * elem_w + k];
+                        if (eb.is_const() && eb.constant == Bit::Zero) continue;
+                        terms.push_back(gb.g_and(eb, dec[i]));
+                    }
+                    if (!terms.empty()) {
+                        y[k] = gb.reduce_or(terms);
+                    }
+                }
+                mod.connect(c.port("Y"), SigSpec::from_bits(y));
+                return true;
+            }
+
+            // General binary mux tree of depth `bits` (out-of-range indices >= num_elems pad with 0).
+            const uint32_t pow2 = (bits < 24u) ? (1u << bits) : num_elems;
+            std::vector<SigBit> y(elem_w, SigBit::from_const(Bit::Zero));
+            for (uint32_t k = 0; k < elem_w; ++k) {
+                std::vector<SigBit> cur(pow2, SigBit::from_const(Bit::Zero));
+                for (uint32_t i = 0; i < num_elems && i < pow2; ++i) {
+                    cur[i] = a_bits[static_cast<size_t>(i) * elem_w + k];
+                }
+                for (uint32_t b = 0; b < bits && cur.size() > 1; ++b) {
+                    std::vector<SigBit> next;
+                    next.reserve(cur.size() / 2);
+                    for (size_t i = 0; i + 1 < cur.size(); i += 2) {
+                        next.push_back(gb.g_mux(cur[i], cur[i + 1], s_bits[b]));
+                    }
+                    cur = std::move(next);
+                }
+                if (!cur.empty()) y[k] = cur[0];
+            }
             mod.connect(c.port("Y"), SigSpec::from_bits(y));
             return true;
         }
@@ -1046,10 +1130,14 @@ PassResult BitblastPass::run(ir::Design& design) {
                 constexpr uint32_t kMinCompactCsaWidth = 3;
                 constexpr uint32_t kMaxCompactCsaWidth = 32;
                 constexpr uint32_t kMaxProbeCsaWidth   = 96;
+                constexpr uint32_t kMaxBrentKungCsaW   = 10;
                 if (cfg_.prefer_compact_adders &&
                     w >= kMinCompactCsaWidth && w <= kMaxProbeCsaWidth) {
                     if (cfg_.fast_adder_ids.contains(csa_src_id)) {
                         csa_cpa_arch = dw::AdderArch::KoggeStone;
+                    } else if (cfg_.med_adder_ids.contains(csa_src_id)) {
+                        csa_cpa_arch = (w <= kMaxBrentKungCsaW) ? dw::AdderArch::BrentKung
+                                                                : dw::AdderArch::HanCarlson;
                     } else if (w <= kMaxCompactCsaWidth || cfg_.probe_wide_adders) {
                         csa_cpa_arch = dw::AdderArch::Ripple;
                         csa_cpa_tag  = csa_src_id;

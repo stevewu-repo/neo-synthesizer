@@ -811,8 +811,13 @@ bool map_module(Module& mod,
         bool invert_srst = false;
         bool srst_val    = false;
     };
-    const bool has_pos_icg_lib = cfg.infer_clock_gating && (lib.find_clock_gate(true, 16) != nullptr);
-    const bool has_neg_icg_lib = cfg.infer_clock_gating && (lib.find_clock_gate(false, 16) != nullptr);
+    // When `cfg.infer_clock_gating` (`-gate_clock`) is explicitly enabled, allow falling back to
+    // library `clock_gating_integrated_cell` cells if a broad `set_dont_use */*CK*` wildcard
+    // excluded all ICGs alongside clock-tree buffers (matches Synopsys DC `-gate_clock`).
+    const bool has_pos_icg_lib =
+        cfg.infer_clock_gating && (lib.find_clock_gate(true, 16, /*allow_dont_use_fallback=*/true) != nullptr);
+    const bool has_neg_icg_lib =
+        cfg.infer_clock_gating && (lib.find_clock_gate(false, 16, /*allow_dont_use_fallback=*/true) != nullptr);
     const bool has_icg_lib     = has_pos_icg_lib || has_neg_icg_lib;
 
     auto match_single_en_mux = [&](SigBit cand, const SigBit& q_res,
@@ -3712,7 +3717,7 @@ bool map_module(Module& mod,
                 }
                 for (size_t off = 0; off < bank.size(); off += max_fo) {
                     const uint32_t ch = static_cast<uint32_t>(std::min<size_t>(max_fo, bank.size() - off));
-                    const LibertyCell* cg = lib.find_clock_gate(pos, ch);
+                    const LibertyCell* cg = lib.find_clock_gate(pos, ch, /*allow_dont_use_fallback=*/true);
                     if (cg) icg_bank_area += cg->area;
                 }
                 if (icg_bank_area >= edfq_area - 1e-6) continue;
@@ -3724,7 +3729,7 @@ bool map_module(Module& mod,
             for (size_t off = 0; off < bank.size(); off += max_fo) {
                 const size_t end = std::min<size_t>(off + max_fo, bank.size());
                 const uint32_t ch_sz = static_cast<uint32_t>(end - off);
-                const LibertyCell* cg = lib.find_clock_gate(pos, ch_sz);
+                const LibertyCell* cg = lib.find_clock_gate(pos, ch_sz, /*allow_dont_use_fallback=*/true);
                 if (!cg || !cg->icg.has_value()) continue;
 
                 WireId gclk_w = mod.add_temp_wire("gclk", 1);

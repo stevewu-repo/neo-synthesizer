@@ -452,6 +452,43 @@ std::optional<std::vector<std::pair<SigSpec, SigSpec>>> try_fold_cell(Cell& c, b
             break;
         }
 
+        case CellKind::DynMux: {
+            const SigSpec& a = c.port("A");
+            const SigSpec& s = c.port("S");
+            const SigSpec& y = c.port("Y");
+            const uint32_t ew = y.width();
+            const uint32_t num_elems = (ew > 0) ? (a.width() / ew) : 0u;
+            if (num_elems == 0) break;
+            if (s.is_const() && s.as_const().is_fully_defined() && s.width() <= 32u) {
+                const uint64_t idx = s.as_const().to_uint64();
+                if (idx < num_elems) {
+                    return single(y, a.slice(static_cast<uint32_t>(idx) * ew, ew));
+                }
+                return single(y, SigSpec::constant(0, ew));
+            }
+            // Uniform table collapse: if every element equals `e0` and either out-of-range
+            // indices cannot occur (`num_elems == 2^sw`) or `e0 == 0`, return `e0`.
+            const SigSpec e0 = a.slice(0, ew);
+            bool all_same = true;
+            for (uint32_t i = 1; i < num_elems; ++i) {
+                if (a.slice(i * ew, ew) != e0) { all_same = false; break; }
+            }
+            if (all_same) {
+                const bool full_pow2 =
+                    (s.width() < 32u) && (num_elems == (1u << s.width()));
+                bool e0_zero = e0.is_const();
+                if (e0_zero) {
+                    for (Bit b : e0.as_const().bits) {
+                        if (b != Bit::Zero) { e0_zero = false; break; }
+                    }
+                }
+                if (full_pow2 || e0_zero) {
+                    return single(y, e0);
+                }
+            }
+            break;
+        }
+
         case CellKind::GHa: {
             const SigSpec& a = c.port("A");
             const SigSpec& b = c.port("B");
@@ -727,7 +764,10 @@ bool clean_module(Module& mod,
     }
 
     // Iterate folding + copy propagation + DCE until fixpoint.
-    for (int iter = 0; iter < 16; ++iter) {
+    // 32 iterations accommodates deep priority-mux / DynMux-hoist chains (up to 32 stages)
+    // while exiting immediately when `!iter_changed` on normal designs.
+    constexpr int kMaxOptCleanIters = 32;
+    for (int iter = 0; iter < kMaxOptCleanIters; ++iter) {
         bool iter_changed = false;
 
         // 1. Fold trivial / constant cells (and optional constant DFFs) into direct connections.
@@ -1041,6 +1081,7 @@ bool clean_module(Module& mod,
                     case CellKind::Gt:
                     case CellKind::Ge:
                     case CellKind::Mux:
+                    case CellKind::DynMux:
                         return true;
                     default:
                         return false;
@@ -1385,6 +1426,192 @@ bool clean_module(Module& mod,
                     return false;
                 };
                 if (try_arith_mux_rewrite()) continue;
+
+                // (1c) Word-level DynMux index hoisting (array-read factoring):
+                //   Pulls wide shared table reads `T[i]` out of surrounding 2:1 muxes, priority
+                //   chains (`mux_w = cond_k ? data_r[idx_k] : mux_w_prev`), and guarded trees:
+                //     - Direct:   Mux(T[i0], T[i1], s)                   -> T[Mux(i0, i1, s)]
+                //     - Guarded:  Mux(Mux(C, T[i0], v), T[i1], s)        -> Mux(C, T[Mux(i0, i1, s)], s | v)
+                //       (plus all 3 symmetric select polarities)
+                //     - Tree:     Mux(Mux(C, T[i0], v0), Mux(C, T[i1], v1), s)
+                //                                                        -> Mux(C, T[Mux(i0, i1, s)], Mux(v0, v1, s))
+                //   Replaces K duplicate wide N:1 array reads with ONE N:1 array read driven by
+                //   a narrow log2(N)-bit selector mux (which step (3) then tree-balances!).
+                auto emit_dynmux = [&](const SigSpec& table, const SigSpec& sel, uint32_t ew) -> SigSpec {
+                    WireId w = mod.add_temp_wire("ws_dm", ew);
+                    Cell nc;
+                    nc.name  = "_ws_dm_" + std::to_string(mod.cells.size() + extra_cells.size()) + "_";
+                    nc.kind  = CellKind::DynMux;
+                    nc.ports = {{"A", table}, {"S", sel}, {"Y", mod.wire_sig(w)}};
+                    extra_cells.push_back(std::move(nc));
+                    return mod.wire_sig(w);
+                };
+                auto match_single_use_dynmux = [&](const SigSpec& sig) -> std::optional<size_t> {
+                    auto w = single_full_wire(sig);
+                    if (!w || wire_use_cnt[*w] != 1u || mod.wires[*w].formal_cut) return std::nullopt;
+                    auto it = full_wire_drv.find(*w);
+                    if (it == full_wire_drv.end() || it->second == ci || consumed_src[it->second]) {
+                        return std::nullopt;
+                    }
+                    const Cell& dc = mod.cells[it->second];
+                    if (dc.kind != CellKind::DynMux || dc.port("Y").width() != mw) return std::nullopt;
+                    return it->second;
+                };
+                auto dynmux_hoist_profitable = [&](const Cell& dm) -> bool {
+                    const uint32_t ew = dm.port("Y").width();
+                    const uint32_t num_elems = (ew > 0) ? (dm.port("A").width() / ew) : 0u;
+                    const uint32_t sw = dm.port("S").width();
+                    // Eliminating one N-way ew-bit table read saves ~(N-1)*ew 2:1 muxes while
+                    // adding one sw-bit index mux; requiring (ew >= 2 || N >= 4) and N*ew > sw
+                    // ensures strict area savings even for narrow/small tables.
+                    constexpr uint32_t kMinNarrowHoistElems = 4u;
+                    return num_elems >= 2u && (ew >= 2u || num_elems >= kMinNarrowHoistElems) &&
+                           static_cast<uint64_t>(num_elems) * ew > sw;
+                };
+                struct GuardedDynMux {
+                    size_t inner_ci = 0;
+                    size_t dm_ci    = 0;
+                    SigSpec def_val;
+                    SigSpec v_sig;
+                    bool dm_on_b    = true; // true: Mux(def, dm, v); false: Mux(dm, def, v)
+                };
+                auto match_guarded_dynmux = [&](const SigSpec& sig, size_t forbid_ci) -> std::optional<GuardedDynMux> {
+                    auto w = single_full_wire(sig);
+                    if (!w || wire_use_cnt[*w] != 1u || mod.wires[*w].formal_cut) return std::nullopt;
+                    auto it = full_wire_drv.find(*w);
+                    if (it == full_wire_drv.end() || it->second == ci || it->second == forbid_ci ||
+                        consumed_src[it->second]) {
+                        return std::nullopt;
+                    }
+                    const Cell& inner = mod.cells[it->second];
+                    if (inner.kind != CellKind::Mux || inner.port("Y").width() != mw ||
+                        inner.port("S").width() != 1u) {
+                        return std::nullopt;
+                    }
+                    if (auto dmb = match_single_use_dynmux(inner.port("B"));
+                        dmb && *dmb != forbid_ci && *dmb != it->second) {
+                        return GuardedDynMux{it->second, *dmb, inner.port("A"), inner.port("S"), true};
+                    }
+                    if (auto dma = match_single_use_dynmux(inner.port("A"));
+                        dma && *dma != forbid_ci && *dma != it->second) {
+                        return GuardedDynMux{it->second, *dma, inner.port("B"), inner.port("S"), false};
+                    }
+                    return std::nullopt;
+                };
+
+                auto try_dynmux_hoist = [&]() -> bool {
+                    const SigSpec a1 = mc.port("A");
+                    const SigSpec b1 = mc.port("B");
+                    const SigSpec orig_y = mc.port("Y");
+
+                    // Pattern A: Mux(DynMux(T, i0), DynMux(T, i1), s1) -> DynMux(T, Mux(i0, i1, s1))
+                    auto dm_a = match_single_use_dynmux(a1);
+                    auto dm_b = match_single_use_dynmux(b1);
+                    if (dm_a && dm_b && *dm_a != *dm_b) {
+                        const Cell& c0 = mod.cells[*dm_a];
+                        const Cell& c1 = mod.cells[*dm_b];
+                        if (c0.port("A") == c1.port("A") &&
+                            c0.port("S").width() == c1.port("S").width() &&
+                            dynmux_hoist_profitable(c0)) {
+                            SigSpec new_s = emit_word_mux(c0.port("S"), c1.port("S"), s1);
+                            mc.kind = CellKind::DynMux;
+                            mc.params.clear();
+                            mc.ports = {{"A", c0.port("A")}, {"S", std::move(new_s)}, {"Y", orig_y}};
+                            consumed_src[*dm_a] = true;
+                            consumed_src[*dm_b] = true;
+                            ++stats.word_mux_shared;
+                            iter_changed = true;
+                            return true;
+                        }
+                    }
+
+                    // Pattern B: Guarded priority chain (all 4 select polarities).
+                    for (int outer_dm_side = 0; outer_dm_side < 2; ++outer_dm_side) {
+                        const bool outer_dm_on_b = (outer_dm_side == 1);
+                        const std::optional<size_t> outer_dm = outer_dm_on_b ? dm_b : dm_a;
+                        if (!outer_dm) continue;
+                        const SigSpec& other_sig = outer_dm_on_b ? a1 : b1;
+                        auto guarded = match_guarded_dynmux(other_sig, *outer_dm);
+                        if (!guarded) continue;
+
+                        const Cell& dm_out = mod.cells[*outer_dm];
+                        const Cell& dm_in  = mod.cells[guarded->dm_ci];
+                        if (dm_out.port("A") != dm_in.port("A") ||
+                            dm_out.port("S").width() != dm_in.port("S").width() ||
+                            !dynmux_hoist_profitable(dm_out)) {
+                            continue;
+                        }
+
+                        const SigSpec table = dm_out.port("A");
+                        const SigSpec i_out = dm_out.port("S");
+                        const SigSpec i_in  = dm_in.port("S");
+                        SigSpec sel_idx = outer_dm_on_b
+                                              ? emit_word_mux(i_in, i_out, s1)
+                                              : emit_word_mux(i_out, i_in, s1);
+                        SigSpec dm_merged = emit_dynmux(table, sel_idx, mw);
+
+                        if (outer_dm_on_b && guarded->dm_on_b) {
+                            mc.ports = {{"A", guarded->def_val},
+                                        {"B", dm_merged},
+                                        {"S", emit_1bit_bin(CellKind::Or, s1, guarded->v_sig)},
+                                        {"Y", orig_y}};
+                        } else if (outer_dm_on_b && !guarded->dm_on_b) {
+                            mc.ports = {{"A", guarded->def_val},
+                                        {"B", dm_merged},
+                                        {"S", emit_1bit_bin(CellKind::Or, s1, emit_1bit_not(guarded->v_sig))},
+                                        {"Y", orig_y}};
+                        } else if (!outer_dm_on_b && guarded->dm_on_b) {
+                            mc.ports = {{"A", guarded->def_val},
+                                        {"B", dm_merged},
+                                        {"S", emit_1bit_bin(CellKind::Or, emit_1bit_not(s1), guarded->v_sig)},
+                                        {"Y", orig_y}};
+                        } else {
+                            mc.ports = {{"A", dm_merged},
+                                        {"B", guarded->def_val},
+                                        {"S", emit_1bit_bin(CellKind::And, s1, guarded->v_sig)},
+                                        {"Y", orig_y}};
+                        }
+                        consumed_src[*outer_dm]       = true;
+                        consumed_src[guarded->inner_ci] = true;
+                        consumed_src[guarded->dm_ci]  = true;
+                        ++stats.word_mux_shared;
+                        iter_changed = true;
+                        return true;
+                    }
+
+                    // Pattern C: Dual guarded tree sharing the same table T and default C.
+                    auto ga = match_guarded_dynmux(a1, ci);
+                    auto gb = match_guarded_dynmux(b1, ci);
+                    if (ga && gb &&
+                        ga->inner_ci != gb->inner_ci && ga->dm_ci != gb->dm_ci &&
+                        ga->inner_ci != gb->dm_ci && ga->dm_ci != gb->inner_ci &&
+                        ga->def_val == gb->def_val) {
+                        const Cell& dm0 = mod.cells[ga->dm_ci];
+                        const Cell& dm1 = mod.cells[gb->dm_ci];
+                        if (dm0.port("A") == dm1.port("A") &&
+                            dm0.port("S").width() == dm1.port("S").width() &&
+                            dynmux_hoist_profitable(dm0)) {
+                            SigSpec eff_v0 = ga->dm_on_b ? ga->v_sig : emit_1bit_not(ga->v_sig);
+                            SigSpec eff_v1 = gb->dm_on_b ? gb->v_sig : emit_1bit_not(gb->v_sig);
+                            SigSpec sel_idx = emit_word_mux(dm0.port("S"), dm1.port("S"), s1);
+                            SigSpec valid   = emit_word_mux(eff_v0, eff_v1, s1);
+                            SigSpec dm_merged = emit_dynmux(dm0.port("A"), sel_idx, mw);
+                            mc.ports = {{"A", ga->def_val},
+                                        {"B", dm_merged},
+                                        {"S", valid},
+                                        {"Y", orig_y}};
+                            consumed_src[ga->inner_ci] = true;
+                            consumed_src[ga->dm_ci]    = true;
+                            consumed_src[gb->inner_ci] = true;
+                            consumed_src[gb->dm_ci]    = true;
+                            ++stats.word_mux_shared;
+                            iter_changed = true;
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (try_dynmux_hoist()) continue;
 
                 // (2) Datapath resource sharing: `Mux(Op(a0,b0), Op(a1,b1), s1) -> Op(Mux(a0,a1,s1), Mux(b0,b1,s1))`
                 auto wa = single_full_wire(mc.port("A"));

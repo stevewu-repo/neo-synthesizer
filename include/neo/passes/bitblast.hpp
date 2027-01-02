@@ -41,9 +41,14 @@ struct BitblastConfig {
     /// speed) while non-critical wide adders revert to area-efficient `HanCarlson`.
     bool probe_wide_adders = false;
 
-    /// 1-based `CellId + 1` tags of `Add`/`Sub`/`Mul`/CSA cells that STA identified as critical
-    /// in Pass 1 and must use minimum-depth `KoggeStone` in Pass 2.
+    /// 1-based `CellId + 1` tags of `Add`/`Sub`/`Mul`/CSA cells that STA identified as deeply
+    /// critical in Pass 1 and must use minimum-depth `KoggeStone` in Pass 2.
     std::unordered_set<uint32_t> fast_adder_ids;
+
+    /// 1-based `CellId + 1` tags of moderately tight `Add`/`Sub`/`Mul`/CSA cells promoted to
+    /// area-efficient sparse parallel-prefix (`BrentKung` for W <= 16, `HanCarlson` for W > 16)
+    /// in Pass 2 (~45-60% fewer prefix gates than `KoggeStone`).
+    std::unordered_set<uint32_t> med_adder_ids;
 };
 
 /// Lowers word-level RTL cells ($add, $sub, $and, $mux, $dff, ...) into

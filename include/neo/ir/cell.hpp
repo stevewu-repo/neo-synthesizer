@@ -47,6 +47,7 @@ enum class CellKind : uint16_t {
     Ge,
     Mux,   // 2:1 mux: A (S=0), B (S=1), S (1-bit) -> Y
     Pmux,  // N:1 priority/one-hot mux: A (default), B (N*W), S (N-bit) -> Y
+    DynMux,// Dynamic table read: A (N*W, LSB-first), S (unsigned 0-based index) -> Y (W; 0 if S>=N)
 
     // --- Word-level sequential & memory ops ---
     Dff,    // CLK, D -> Q

@@ -42,6 +42,7 @@ const char* cell_kind_name(CellKind kind) {
         case CellKind::Ge:         return "$ge";
         case CellKind::Mux:        return "$mux";
         case CellKind::Pmux:       return "$pmux";
+        case CellKind::DynMux:     return "$dynmux";
         case CellKind::Dff:        return "$dff";
         case CellKind::Sdff:       return "$sdff";
         case CellKind::Adff:       return "$adff";

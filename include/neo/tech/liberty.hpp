@@ -366,7 +366,13 @@ public:
     std::optional<HaCellInfo> find_half_adder() const;
 
     /// Find a usable Integrated Clock-Gating (ICG) cell (e.g. CKLNQD*) sized for `fanout_hint` flops.
-    const LibertyCell* find_clock_gate(bool posedge = true, uint32_t fanout_hint = 16) const;
+    /// When `allow_dont_use_fallback` is true (explicit `compile_ultra -gate_clock`) and zero
+    /// non-`dont_use` ICG cells exist (e.g. broad `set_dont_use */*CK*` excluded clock-tree
+    /// buffers along with `CKLNQD*`), falls back to library `clock_gating_integrated_cell` cells,
+    /// matching Synopsys DC's `-gate_clock` behavior while keeping clock buffers excluded from logic.
+    const LibertyCell* find_clock_gate(bool posedge = true,
+                                       uint32_t fanout_hint = 16,
+                                       bool allow_dont_use_fallback = false) const;
 
     /// Mark all cells matching a glob pattern (e.g. "CK*", "*SK*", "*D0*") as `dont_use`.
     /// Returns the number of newly marked cells.

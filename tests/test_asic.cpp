@@ -3282,4 +3282,308 @@ library(hfn_split_test) {
     NEO_EXPECT_EQ(active_iters, 1);
     NEO_EXPECT_EQ(total_bufs, 2u);
 }
+
+NEO_TEST(timing_opt_incremental_overdrive_and_hvt_recovery_wns_neutral) {
+    // Multi-drive + multi-Vt library (`X1_HVT`, `X1_LVT`, `X2_LVT`, `X4_LVT`, `X8_LVT`)
+    // where X8 has large input capacitance (0.018 pF) so bloated X4/X8 gates on low-fanout
+    // negative-slack & tight cones should be reclaimed by Phase 2A.5 + Phase 2A.75
+    // incremental-STA recovery without degrading WNS.
+    const char* lib_txt = R"LIB(
+library(test_mv_rec) {
+  time_unit : "1ns";
+  capacitive_load_unit (1, pf);
+  lu_table_template(d2x2) {
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    index_1 ("0.02, 0.20");
+    index_2 ("0.002, 0.050");
+  }
+  cell(NAND2_X1_HVT) {
+    area : 1.0;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(B) { direction : input; capacitance : 0.002; }
+    pin(ZN) { direction : output; function : "!(A & B)"; max_capacitance : 0.080;
+      timing() { related_pin : "A"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.048, 0.120", "0.068, 0.150"); }
+        cell_fall(d2x2) { values("0.048, 0.120", "0.068, 0.150"); }
+        rise_transition(d2x2) { values("0.030, 0.110", "0.050, 0.140"); }
+        fall_transition(d2x2) { values("0.030, 0.110", "0.050, 0.140"); } }
+      timing() { related_pin : "B"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.048, 0.120", "0.068, 0.150"); }
+        cell_fall(d2x2) { values("0.048, 0.120", "0.068, 0.150"); }
+        rise_transition(d2x2) { values("0.030, 0.110", "0.050, 0.140"); }
+        fall_transition(d2x2) { values("0.030, 0.110", "0.050, 0.140"); } } }
+  }
+  cell(NAND2_X1_LVT) {
+    area : 1.0;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(B) { direction : input; capacitance : 0.002; }
+    pin(ZN) { direction : output; function : "!(A & B)"; max_capacitance : 0.090;
+      timing() { related_pin : "A"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.036, 0.095", "0.052, 0.120"); }
+        cell_fall(d2x2) { values("0.036, 0.095", "0.052, 0.120"); }
+        rise_transition(d2x2) { values("0.025, 0.090", "0.040, 0.115"); }
+        fall_transition(d2x2) { values("0.025, 0.090", "0.040, 0.115"); } }
+      timing() { related_pin : "B"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.036, 0.095", "0.052, 0.120"); }
+        cell_fall(d2x2) { values("0.036, 0.095", "0.052, 0.120"); }
+        rise_transition(d2x2) { values("0.025, 0.090", "0.040, 0.115"); }
+        fall_transition(d2x2) { values("0.025, 0.090", "0.040, 0.115"); } } }
+  }
+  cell(NAND2_X2_LVT) {
+    area : 1.8;
+    pin(A) { direction : input; capacitance : 0.004; }
+    pin(B) { direction : input; capacitance : 0.004; }
+    pin(ZN) { direction : output; function : "!(A & B)"; max_capacitance : 0.160;
+      timing() { related_pin : "A"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.033, 0.068", "0.048, 0.088"); }
+        cell_fall(d2x2) { values("0.033, 0.068", "0.048, 0.088"); }
+        rise_transition(d2x2) { values("0.022, 0.060", "0.036, 0.080"); }
+        fall_transition(d2x2) { values("0.022, 0.060", "0.036, 0.080"); } }
+      timing() { related_pin : "B"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.033, 0.068", "0.048, 0.088"); }
+        cell_fall(d2x2) { values("0.033, 0.068", "0.048, 0.088"); }
+        rise_transition(d2x2) { values("0.022, 0.060", "0.036, 0.080"); }
+        fall_transition(d2x2) { values("0.022, 0.060", "0.036, 0.080"); } } }
+  }
+  cell(NAND2_X4_LVT) {
+    area : 3.4;
+    pin(A) { direction : input; capacitance : 0.009; }
+    pin(B) { direction : input; capacitance : 0.009; }
+    pin(ZN) { direction : output; function : "!(A & B)"; max_capacitance : 0.300;
+      timing() { related_pin : "A"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.032, 0.054", "0.046, 0.072"); }
+        cell_fall(d2x2) { values("0.032, 0.054", "0.046, 0.072"); }
+        rise_transition(d2x2) { values("0.020, 0.045", "0.033, 0.062"); }
+        fall_transition(d2x2) { values("0.020, 0.045", "0.033, 0.062"); } }
+      timing() { related_pin : "B"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.032, 0.054", "0.046, 0.072"); }
+        cell_fall(d2x2) { values("0.032, 0.054", "0.046, 0.072"); }
+        rise_transition(d2x2) { values("0.020, 0.045", "0.033, 0.062"); }
+        fall_transition(d2x2) { values("0.020, 0.045", "0.033, 0.062"); } } }
+  }
+  cell(NAND2_X8_LVT) {
+    area : 6.5;
+    pin(A) { direction : input; capacitance : 0.018; }
+    pin(B) { direction : input; capacitance : 0.018; }
+    pin(ZN) { direction : output; function : "!(A & B)"; max_capacitance : 0.600;
+      timing() { related_pin : "A"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.032, 0.048", "0.046, 0.064"); }
+        cell_fall(d2x2) { values("0.032, 0.048", "0.046, 0.064"); }
+        rise_transition(d2x2) { values("0.019, 0.038", "0.032, 0.054"); }
+        fall_transition(d2x2) { values("0.019, 0.038", "0.032, 0.054"); } }
+      timing() { related_pin : "B"; timing_sense : negative_unate;
+        cell_rise(d2x2) { values("0.032, 0.048", "0.046, 0.064"); }
+        cell_fall(d2x2) { values("0.032, 0.048", "0.046, 0.064"); }
+        rise_transition(d2x2) { values("0.019, 0.038", "0.032, 0.054"); }
+        fall_transition(d2x2) { values("0.019, 0.038", "0.032, 0.054"); } } }
+  }
+  cell(DFF_X1) {
+    area : 4.0;
+    ff(IQ, IQN) { clocked_on : "CK"; next_state : "D"; }
+    pin(CK) { direction : input; clock : true; capacitance : 0.002; }
+    pin(D)  { direction : input; capacitance : 0.002;
+      timing() { related_pin : "CK"; timing_type : setup_rising;
+        rise_constraint(scalar) { values("0.04"); } fall_constraint(scalar) { values("0.04"); } } }
+    pin(Q)  { direction : output; function : "IQ";
+      timing() { related_pin : "CK"; timing_type : rising_edge;
+        cell_rise(scalar) { values("0.08"); } cell_fall(scalar) { values("0.08"); }
+        rise_transition(scalar) { values("0.02"); } fall_transition(scalar) { values("0.02"); } } }
+  }
+}
+)LIB";
+    auto lib = tech::LibertyLibrary::parse_string(lib_txt);
+    NEO_EXPECT(lib.has_value());
+
+    ir::Design des;
+    ir::Module& mod = des.add_module("top");
+    des.top_module = mod.id;
+    ir::WireId w_clk = mod.add_wire("clk", 1, ir::PortDir::Input);
+    ir::WireId w_in  = mod.add_wire("din", 40, ir::PortDir::Input);
+    ir::WireId w_en  = mod.add_wire("en",  16, ir::PortDir::Input);
+    ir::WireId w_out = mod.add_wire("dout", 40, ir::PortDir::Output);
+
+    // Build 40 non-redundant NAND2 lanes (>500 cells -> large-module batch + Phase 2A.5 + Phase 2A.75):
+    //  - Lane 0:       16 stages (deeply negative slack at period=0.60 ns)
+    //  - Lanes 1..19:  13 stages (tight / slightly negative slack near WNS)
+    //  - Lanes 20..39:  9 stages (positive slack, ideal for X4/X8 -> X1_HVT recovery)
+    // Each stage uses a distinct `en[st]` pin so logic optimization cannot collapse the chain.
+    for (int lane = 0; lane < 40; ++lane) {
+        ir::WireId q_launch = mod.add_temp_wire("ql", 1);
+        mod.add_cell("u_ff_l_" + std::to_string(lane), ir::CellKind::TargetCell,
+                     {{"CK", mod.wire_sig(w_clk)},
+                      {"D", ir::SigSpec(ir::SigBit::from_wire(w_in, static_cast<uint32_t>(lane)))},
+                      {"Q", mod.wire_sig(q_launch)}},
+                     {}, "DFF_X1");
+        ir::SigSpec cur = mod.wire_sig(q_launch);
+        const int depth = (lane == 0) ? 16 : ((lane < 20) ? 13 : 9);
+        for (int st = 0; st < depth; ++st) {
+            ir::WireId nw = mod.add_temp_wire("n", 1);
+            const char* init_cell = ((st % 2) == 0) ? "NAND2_X8_LVT" : "NAND2_X4_LVT";
+            ir::SigSpec en_bit(ir::SigBit::from_wire(w_en, static_cast<uint32_t>(st % 16)));
+            mod.add_cell("u_g_" + std::to_string(lane) + "_" + std::to_string(st),
+                         ir::CellKind::TargetCell,
+                         {{"A", cur}, {"B", en_bit}, {"ZN", mod.wire_sig(nw)}},
+                         {}, init_cell);
+            cur = mod.wire_sig(nw);
+        }
+        mod.add_cell("u_ff_c_" + std::to_string(lane), ir::CellKind::TargetCell,
+                     {{"CK", mod.wire_sig(w_clk)},
+                      {"D", cur},
+                      {"Q", ir::SigSpec(ir::SigBit::from_wire(w_out, static_cast<uint32_t>(lane)))}},
+                     {}, "DFF_X1");
+    }
+    mod.rebuild_indices();
+
+    passes::TimingOptConfig tcfg;
+    tcfg.sta_cfg.clock_period_ns = 0.60; // tight period -> negative WNS on lane 0 & near-zero on 1..19
+    tcfg.area_recovery           = true;
+    tcfg.enable_slew_buffering   = false;
+
+    passes::TimingOptPass opt(*lib, tcfg);
+    auto pr = opt.run(des);
+    NEO_EXPECT(pr.ok);
+
+    const auto& st = opt.last_stats();
+    // Must stay strictly WNS-neutral or improve WNS (shedding X8 pin cap actually speeds up paths!).
+    NEO_EXPECT(st.slack_after_ns >= st.slack_before_ns - 0.002);
+    // Must slash bloated X8/X4 area by >55% via Phase 1A cap-aware sizing + Phase 2 recovery.
+    NEO_EXPECT(st.area_after < st.area_before * 0.45);
+    NEO_EXPECT(st.downsized_cells >= 150u);
+
+    // Count remaining X8_LVT, X1, and HVT cells (HVT swaps prove Phase 2 multi-Vt recovery ran).
+    size_t x8_cnt  = 0;
+    size_t x1_cnt  = 0;
+    size_t hvt_cnt = 0;
+    for (const auto& c : mod.cells) {
+        if (c.type_name == "NAND2_X8_LVT") ++x8_cnt;
+        if (c.type_name == "NAND2_X1_LVT" || c.type_name == "NAND2_X1_HVT") ++x1_cnt;
+        if (c.type_name == "NAND2_X1_HVT") ++hvt_cnt;
+    }
+    NEO_EXPECT_EQ(x8_cnt, 0u);
+    NEO_EXPECT(x1_cnt >= 350u);
+    NEO_EXPECT(hvt_cnt >= 150u);
+}
+
+NEO_TEST(icg_gate_clock_fallback_under_broad_ck_dont_use) {
+    // Broad `set_dont_use */*CK*` (standard in foundry scripts to exclude clock buffers `CKBD*`
+    // from datapath logic) must NOT disable `compile_ultra -gate_clock` ICG inference when
+    // `clock_gating_integrated_cell` cells (`CKLNQD*`) are also matched by `*CK*`.
+    const char* lib_txt = R"LIB(
+library(test_ck_dont_use) {
+  time_unit : "1ns";
+  capacitive_load_unit (1, pf);
+  cell(INV_X1) {
+    area : 0.50;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(ZN) { direction : output; function : "!A";
+      timing() { related_pin : "A"; timing_sense : negative_unate; cell_rise(scalar) { values("0.03"); } cell_fall(scalar) { values("0.03"); } } }
+  }
+  cell(BUF_X1) {
+    area : 0.70;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(Z) { direction : output; function : "A";
+      timing() { related_pin : "A"; timing_sense : positive_unate; cell_rise(scalar) { values("0.04"); } cell_fall(scalar) { values("0.04"); } } }
+  }
+  cell(CKBD1) {
+    area : 0.40;
+    pin(I) { direction : input; capacitance : 0.002; }
+    pin(Z) { direction : output; function : "I";
+      timing() { related_pin : "I"; timing_sense : positive_unate; cell_rise(scalar) { values("0.02"); } cell_fall(scalar) { values("0.02"); } } }
+  }
+  cell(AND2_X1) {
+    area : 0.80;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(B) { direction : input; capacitance : 0.002; }
+    pin(Z) { direction : output; function : "(A & B)";
+      timing() { related_pin : "A"; timing_sense : positive_unate; cell_rise(scalar) { values("0.05"); } cell_fall(scalar) { values("0.05"); } }
+      timing() { related_pin : "B"; timing_sense : positive_unate; cell_rise(scalar) { values("0.05"); } cell_fall(scalar) { values("0.05"); } } }
+  }
+  cell(MUX2_X1) {
+    area : 1.20;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(B) { direction : input; capacitance : 0.002; }
+    pin(S) { direction : input; capacitance : 0.002; }
+    pin(Z) { direction : output; function : "((!S & A) | (S & B))";
+      timing() { related_pin : "A"; timing_sense : positive_unate; cell_rise(scalar) { values("0.06"); } cell_fall(scalar) { values("0.06"); } }
+      timing() { related_pin : "B"; timing_sense : positive_unate; cell_rise(scalar) { values("0.06"); } cell_fall(scalar) { values("0.06"); } }
+      timing() { related_pin : "S"; timing_sense : non_unate; cell_rise(scalar) { values("0.06"); } cell_fall(scalar) { values("0.06"); } } }
+  }
+  cell(DFQ_X1) {
+    area : 1.89;
+    ff(IQ, IQN) { clocked_on : "CK"; next_state : "D"; }
+    pin(CK) { direction : input; clock : true; capacitance : 0.002; }
+    pin(D)  { direction : input; capacitance : 0.002;
+      timing() { related_pin : "CK"; timing_type : setup_rising; rise_constraint(scalar) { values("0.04"); } fall_constraint(scalar) { values("0.04"); } } }
+    pin(Q)  { direction : output; function : "IQ";
+      timing() { related_pin : "CK"; timing_type : rising_edge; cell_rise(scalar) { values("0.08"); } cell_fall(scalar) { values("0.08"); } } }
+  }
+  cell(EDFQ_X1) {
+    area : 2.95;
+    ff(IQ, IQN) { clocked_on : "CK"; next_state : "(E & D) | (!E & IQ)"; }
+    pin(CK) { direction : input; clock : true; capacitance : 0.002; }
+    pin(E)  { direction : input; capacitance : 0.002; }
+    pin(D)  { direction : input; capacitance : 0.002; }
+    pin(Q)  { direction : output; function : "IQ";
+      timing() { related_pin : "CK"; timing_type : rising_edge; cell_rise(scalar) { values("0.09"); } cell_fall(scalar) { values("0.09"); } } }
+  }
+  cell(CKLNQD1) {
+    area : 1.89;
+    clock_gating_integrated_cell : latch_posedge_precontrol;
+    pin(CP) { direction : input; clock : true; clock_gate_clock_pin : true; capacitance : 0.003; }
+    pin(E)  { direction : input; clock_gate_enable_pin : true; capacitance : 0.002; }
+    pin(TE) { direction : input; clock_gate_test_pin : true; capacitance : 0.002; }
+    pin(Q)  { direction : output; clock_gate_out_pin : true; state_function : "CP*QD"; }
+  }
+}
+)LIB";
+    auto lib = tech::LibertyLibrary::parse_string(lib_txt);
+    NEO_EXPECT(lib.has_value());
+
+    // Apply broad `*CK*` dont_use (marks both CKBD1 and CKLNQD1 as dont_use).
+    uint32_t excl = lib->apply_dont_use("*CK*");
+    NEO_EXPECT_EQ(excl, 2u);
+    NEO_EXPECT(lib->find_clock_gate(true, 16, false) == nullptr);
+    NEO_EXPECT(lib->find_clock_gate(true, 16, true) != nullptr);
+    NEO_EXPECT_EQ(lib->find_clock_gate(true, 16, true)->name, "CKLNQD1");
+
+    // Build a 16-bit enabled register bank `if (en) q <= d;`
+    ir::Design des;
+    ir::Module& mod = des.add_module("regbank16");
+    des.top_module = mod.id;
+    auto clk = mod.add_wire("clk", 1, ir::PortDir::Input);
+    auto en  = mod.add_wire("en",  1, ir::PortDir::Input);
+    auto d   = mod.add_wire("d",  16, ir::PortDir::Input);
+    auto q   = mod.add_wire("q",  16, ir::PortDir::Output);
+    for (uint32_t i = 0; i < 16; ++i) {
+        auto nxt = mod.add_temp_wire("nxt", 1);
+        ir::SigSpec qi(ir::SigBit::from_wire(q, i));
+        ir::SigSpec di(ir::SigBit::from_wire(d, i));
+        mod.add_anon_cell("mux", ir::CellKind::GMux,
+                          {{"A", qi}, {"B", di}, {"S", mod.wire_sig(en)}, {"Y", mod.wire_sig(nxt)}});
+        mod.add_anon_cell("dff", ir::CellKind::GDff,
+                          {{"CLK", mod.wire_sig(clk)}, {"D", mod.wire_sig(nxt)}, {"Q", qi}});
+    }
+    mod.rebuild_indices();
+
+    passes::TechmapConfig tcfg;
+    tcfg.infer_clock_gating = true;
+    tcfg.min_icg_fanout     = 4;
+    passes::TechmapPass tm(*lib, tcfg);
+    auto pr = tm.run(des);
+    NEO_EXPECT(pr.ok);
+
+    size_t icg_cnt = 0, dfq_cnt = 0, edfq_cnt = 0, ckbd_cnt = 0;
+    for (const auto& c : mod.cells) {
+        if (c.type_name == "CKLNQD1") ++icg_cnt;
+        else if (c.type_name == "DFQ_X1") ++dfq_cnt;
+        else if (c.type_name == "EDFQ_X1") ++edfq_cnt;
+        else if (c.type_name == "CKBD1") ++ckbd_cnt;
+    }
+    // Clock buffer CKBD1 must stay excluded, while CKLNQD1 + plain DFQ_X1 replaces EDFQ_X1.
+    NEO_EXPECT_EQ(ckbd_cnt, 0u);
+    NEO_EXPECT_EQ(icg_cnt, 1u);
+    NEO_EXPECT_EQ(dfq_cnt, 16u);
+    NEO_EXPECT_EQ(edfq_cnt, 0u);
+}
 #endif

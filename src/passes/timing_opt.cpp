@@ -16,6 +16,7 @@
 #include "neo/passes/timing_opt.hpp"
 #include "neo/aig/aig.hpp"
 #include "neo/passes/hfn_buffer.hpp"
+#include "neo/sta/incremental_sta.hpp"
 #include "neo/tech/abc_bridge.hpp"
 
 #include <algorithm>
@@ -582,8 +583,19 @@ PassResult TimingOptPass::run(ir::Design& design) {
                     constexpr double kVeryCritRdrvCeil      = 3.5;
                     constexpr double kNormalRdrvFloor       = 4.5;
                     constexpr double kNormalRdrvCeil        = 5.5;
-                    constexpr double kVeryCritAreaPenNs     = 0.0010;
-                    constexpr double kNearCritAreaPenNs     = 0.0040;
+                    // Area penalty per +100% cell area growth: 3.5 ps on top-critical cells allows
+                    // impactful D1->D2/D4 upsizes (>= 6-15 ps gain) while blocking low-ROI D4->D6/D8
+                    // upsizes; 9.0 ps on non-top-critical cones curbs off-WNS drive bloat.
+                    constexpr double kVeryCritAreaPenNs     = 0.0035;
+                    constexpr double kNearCritAreaPenNs     = 0.0090;
+                    // Absolute batch-sizing ceiling relative to family min-area prevents multi-pass
+                    // geometric compounding (2.2^k -> D8/D12) on combinational logic gates; Phase 1C
+                    // critical-path polish can still promote individual true bottlenecks if verified.
+                    constexpr double kMaxVeryCritFamMult    = 4.5;
+                    constexpr double kMaxNormalFamMult      = 2.5;
+                    // Only treat non-near-critical cells as weak when genuinely high-delay/slew.
+                    constexpr double kWeakCombDelayNs       = 0.110;
+                    constexpr double kWeakCombSlewNs        = 0.120;
                     const double crit_thresh = rep.min_slack_ns + kCritWindowNs;
                     const double very_crit   = rep.min_slack_ns + kVeryCritWindowNs;
                     for (size_t cid = 0; cid < m.cells.size(); ++cid) {
@@ -596,6 +608,11 @@ PassResult TimingOptPass::run(ir::Design& design) {
                         if (!cur_lc || cur_lc->is_clock_gate) continue;
                         const auto& fam = get_family(c.type_name);
                         if (fam.size() <= 1) continue;
+
+                        double min_fam_area = std::numeric_limits<double>::infinity();
+                        for (const auto* f : fam) min_fam_area = std::min(min_fam_area, f->area);
+                        const bool is_buf_or_inv =
+                            (!cur_lc->is_sequential && cur_lc->comb_input_names().size() == 1u);
 
                         const std::string& crit_pin =
                             (!cur_lc->is_sequential && cid < rep.cell_crit_pin.size())
@@ -617,8 +634,12 @@ PassResult TimingOptPass::run(ir::Design& design) {
                         const bool is_slow_or_weak =
                             cur_lc->is_sequential
                                 ? ((rep.cell_slew[cid] > 0.085) || (load_pf > 0.010))
-                                : ((cur_delay > 0.060) || (rep.cell_slew[cid] > 0.075));
+                                : ((cur_delay > kWeakCombDelayNs) || (rep.cell_slew[cid] > kWeakCombSlewNs));
                         const double max_area_mult = is_very_crit ? 2.2 : 1.6;
+                        const double max_fam_area  =
+                            is_buf_or_inv
+                                ? std::numeric_limits<double>::infinity()
+                                : (min_fam_area * (is_very_crit ? kMaxVeryCritFamMult : kMaxNormalFamMult) + 0.25);
 
                         const double pred_rdrv =
                             cur_lc->is_sequential ? 0.0 : get_pred_rdrv(cid);
@@ -648,6 +669,7 @@ PassResult TimingOptPass::run(ir::Design& design) {
                             if (!is_same_or_smaller) {
                                 if (!is_near_crit && !is_slow_or_weak) continue;
                                 if (cand->area > cur_lc->area * max_area_mult + 0.30) continue;
+                                if (cand->area > max_fam_area) continue;
                             }
                             const double cand_delay = est_cell_delay_pin(*cand, crit_pin, load_pf, in_slew_ns);
                             const double cand_slew  = est_cell_slew_pin(*cand, crit_pin, load_pf, in_slew_ns);
@@ -676,9 +698,22 @@ PassResult TimingOptPass::run(ir::Design& design) {
                     if (prev_types.empty()) break;
 
                     auto trial = sta::analyze(m, lib_, cfg_.sta_cfg);
-                    const bool wns_better = trial.min_slack_ns > rep.min_slack_ns + 1e-5;
-                    const bool tns_better = (trial.min_slack_ns >= rep.min_slack_ns - 0.005) &&
-                                            (trial.tns_ns > rep.tns_ns + 0.05);
+                    // Require meaningful WNS gain (>= 2 ps for wide batches > 32 cells, >= 0.5 ps
+                    // for small polish batches) or proportional TNS gain (>= 1.5 ps/cell) so a
+                    // 500-cell upsize batch never commits for a negligible sub-picosecond WNS blip.
+                    constexpr size_t kSmallBatchCellLimit   = 32u;
+                    constexpr double kSmallBatchMinWnsGain  = 0.0005;
+                    constexpr double kLargeBatchMinWnsGain  = 0.0020;
+                    constexpr double kBatchMinTnsPerCellNs  = 0.0015;
+                    constexpr double kBatchTnsWnsBackoffNs  = 0.0030;
+                    const double min_wns_gain = (prev_types.size() <= kSmallBatchCellLimit)
+                                                    ? kSmallBatchMinWnsGain
+                                                    : kLargeBatchMinWnsGain;
+                    const double min_tns_gain = std::max(
+                        0.05, kBatchMinTnsPerCellNs * static_cast<double>(prev_types.size()));
+                    const bool wns_better = trial.min_slack_ns > rep.min_slack_ns + min_wns_gain;
+                    const bool tns_better = (trial.min_slack_ns >= rep.min_slack_ns - kBatchTnsWnsBackoffNs) &&
+                                            (trial.tns_ns > rep.tns_ns + min_tns_gain);
                     if (trial.ok && (wns_better || tns_better)) {
                         rep = std::move(trial);
                         if (record_stats) {
@@ -1954,6 +1989,33 @@ PassResult TimingOptPass::run(ir::Design& design) {
                         std::vector<std::pair<size_t, std::string>> saved;
                         saved.reserve(2048);
 
+                        // Predecessor output resistance cache so downsizing accounts for the
+                        // predecessor load relief `pred_rdrv * (cand_cin - cur_cin) < 0`.
+                        std::unordered_map<uint32_t, double> pred_rdrv_cache;
+                        auto get_pred_rdrv_rel = [&](size_t cid) -> double {
+                            constexpr double kPiRdrv = 0.50; // low-impedance PI driver R_eff (ns/pF)
+                            if (cid >= cur_rep.cell_crit_pred.size()) return kPiRdrv;
+                            const uint32_t pcid = cur_rep.cell_crit_pred[cid];
+                            if (pcid >= mod.cells.size()) return kPiRdrv;
+                            auto it = pred_rdrv_cache.find(pcid);
+                            if (it != pred_rdrv_cache.end()) return it->second;
+                            const LibertyCell* plc = lib_.find_cell(mod.cells[pcid].type_name);
+                            double r = kPiRdrv;
+                            if (plc) {
+                                const double pload = std::max(0.0005, cur_rep.cell_load[pcid]);
+                                const double pinsl = std::max(0.015, cur_rep.cell_in_slew[pcid]);
+                                const std::string& ppin = (pcid < cur_rep.cell_crit_pin.size())
+                                                              ? cur_rep.cell_crit_pin[pcid]
+                                                              : std::string{};
+                                r = est_driver_r_eff(*plc, ppin, pload, pinsl, 0.25);
+                            }
+                            pred_rdrv_cache.emplace(pcid, r);
+                            return r;
+                        };
+                        // Conservative 0.50 credit for predecessor cap relief avoids over-optimism
+                        // when sibling fanout cells are downsized simultaneously in one batch.
+                        constexpr double kRelPredReliefFactor = 0.50;
+
                         const double cur_min_sl = cur_rep.min_slack_ns;
                         for (size_t cid = 0; cid < mod.cells.size(); ++cid) {
                             const double sl = cur_rep.cell_slack[cid];
@@ -1974,13 +2036,23 @@ PassResult TimingOptPass::run(ir::Design& design) {
                             for (const auto* f : fam) min_fam_area = std::min(min_fam_area, f->area);
                             const bool is_upsized = (cur_lc->area > min_fam_area * rb.min_area_mult);
                             const int cur_vt = vt_tier(cur_lc->name);
-                            // Allow HVT swap on positive-slack cells (`sl > 0.015`) or downsizing
-                            // genuinely upsized cells on off-WNS cones.
-                            if (!is_upsized && !(sl > 0.015 && cur_vt < 3)) continue;
+                            // Allow HVT swap on positive-slack cells (`sl > rel_wns_floor + 0.005`)
+                            // or well-off-WNS cones (`rel_sl >= 0.05`) as well as downsizing upsized cells.
+                            const bool allow_hvt =
+                                (cur_vt < 3) &&
+                                ((cur_min_sl >= 0.0 && sl > rel_wns_floor + 0.005) || rel_sl >= 0.05);
+                            if (!is_upsized && !allow_hvt) continue;
 
                             const double load_pf = std::max(0.0005, cur_rep.cell_load[cid]);
                             const double in_sl   = std::max(0.015, cur_rep.cell_in_slew[cid]);
                             const double cur_d   = est_cell_delay(*cur_lc, load_pf, in_sl);
+                            const double cur_cin = cell_avg_in_cap(*cur_lc);
+                            const double in_rw   = (cid < cur_rep.cell_in_rwire.size())
+                                                       ? cur_rep.cell_in_rwire[cid]
+                                                       : 0.0;
+                            const double pred_w  = cur_lc->is_sequential
+                                                       ? 0.0
+                                                       : (in_rw + get_pred_rdrv_rel(cid));
                             const double headroom = (cur_min_sl >= 0.0)
                                                         ? std::min(rel_sl, sl - rel_wns_floor)
                                                         : (rel_sl - 0.015);
@@ -1996,12 +2068,16 @@ PassResult TimingOptPass::run(ir::Design& design) {
                                 const int cand_vt = vt_tier(cand->name);
                                 const bool strictly_smaller = (cand->area + 1e-6 < cur_lc->area);
                                 const bool same_area_higher_vt =
-                                    (sl > 0.015 && std::abs(cand->area - cur_lc->area) <= 1e-6 &&
+                                    (allow_hvt && std::abs(cand->area - cur_lc->area) <= 1e-6 &&
                                      cand_vt > cur_vt);
                                 if (!strictly_smaller && !same_area_higher_vt) continue;
 
-                                const double cand_d = est_cell_delay(*cand, load_pf, in_sl);
-                                if (cand_d - cur_d > budget) continue;
+                                const double cand_d   = est_cell_delay(*cand, load_pf, in_sl);
+                                const double cand_cin = cell_avg_in_cap(*cand);
+                                const double net_delta =
+                                    (cand_d - cur_d) +
+                                    kRelPredReliefFactor * pred_w * (cand_cin - cur_cin);
+                                if (net_delta > budget) continue;
                                 // Keep a 0.90x max_cap / max_transition guardband during batch
                                 // downsizing so simultaneous upstream+downstream downsizes never
                                 // push a net across DRC limits in PrimeTime signoff.
@@ -2089,6 +2165,195 @@ PassResult TimingOptPass::run(ir::Design& design) {
                         } else {
                             for (const auto& [cid, old_name] : saved) {
                                 mod.cells[cid].type_name = old_name;
+                            }
+                        }
+                    }
+                }
+
+                // Phase 2A.75: Exact Incremental-STA Cell-by-Cell Over-Drive & Multi-Vt Recovery.
+                // Batch bands (Phase 2A / 2A.5) cannot safely reclaim individual oversized D2/D4/D6
+                // cells on tight or negative-slack cones (`rel_sl < 25 ps`) because changing 500
+                // near-critical cells simultaneously causes batch interference. Using dirty-cone
+                // IncrementalSta, we test remaining oversized/LVT cells one-by-one in descending
+                // excess-area order, accepting ONLY strictly WNS-neutral & DRC-safe downsizes!
+                // Restricted to <= 20k cells and <= 600 incremental probes (~50-150 ms) so large
+                // 200k-cell SoCs stay fast while block-level datapaths recover near-100% bloat.
+                constexpr size_t   kIncrRecoveryMaxCells     = 20000u;
+                constexpr uint32_t kIncrRecoveryMaxProbes    = 600u;
+                constexpr double   kIncrRecoveryDrcMargin    = 0.90;
+                constexpr double   kIncrRecoveryWnsTolNs     = 0.001; // <= 1 ps WNS noise tolerance
+                if (mod.cells.size() <= kIncrRecoveryMaxCells) {
+                    struct CandCell {
+                        size_t cid;
+                        double excess_area;
+                        double slack;
+                    };
+                    std::vector<CandCell> cands;
+                    cands.reserve(mod.cells.size() / 4);
+                    for (size_t cid = 0; cid < mod.cells.size(); ++cid) {
+                        const double sl = (cid < cur_rep.cell_slack.size()) ? cur_rep.cell_slack[cid] : 1e30;
+                        if (sl > 1e15) continue;
+                        const Cell& c = mod.cells[cid];
+                        if (c.kind != CellKind::TargetCell) continue;
+                        const LibertyCell* cur_lc = lib_.find_cell(c.type_name);
+                        if (!cur_lc || cur_lc->is_clock_gate) continue;
+                        const auto& fam = get_family(c.type_name);
+                        if (fam.size() <= 1) continue;
+                        double min_fam_area = std::numeric_limits<double>::infinity();
+                        for (const auto* f : fam) min_fam_area = std::min(min_fam_area, f->area);
+                        const double excess = cur_lc->area - min_fam_area;
+                        const bool can_vt   = (vt_tier(cur_lc->name) < 3 && sl > wns_floor + 0.005);
+                        if (excess > 1e-4 || can_vt) {
+                            cands.push_back(CandCell{cid, excess, sl});
+                        }
+                    }
+
+                    if (!cands.empty()) {
+                        // Largest excess-area cells first (D8/D6/D4 -> D2 -> D1), then higher slack.
+                        std::sort(cands.begin(), cands.end(), [](const CandCell& a, const CandCell& b) {
+                            if (std::abs(a.excess_area - b.excess_area) > 1e-4) {
+                                return a.excess_area > b.excess_area;
+                            }
+                            return a.slack > b.slack;
+                        });
+
+                        sta::IncrementalSta ista(mod, lib_, cfg_.sta_cfg);
+                        const double sta_tns_tol = std::max(0.02, std::abs(cur_rep.tns_ns) * 0.02);
+                        const bool ista_matches =
+                            (std::abs(ista.min_slack_ns() - cur_rep.min_slack_ns) <= 0.002) &&
+                            (std::abs(ista.tns_ns() - cur_rep.tns_ns) <= sta_tns_tol);
+
+                        if (ista_matches) {
+                            const double inc_wns_floor =
+                                (cur_rep.min_slack_ns >= kRecoveryWnsFloorNs)
+                                    ? kRecoveryWnsFloorNs
+                                    : (cur_rep.min_slack_ns - kIncrRecoveryWnsTolNs);
+                            const double inc_tns_floor =
+                                (cur_rep.min_slack_ns >= 0.0)
+                                    ? -1e-6
+                                    : (cur_rep.tns_ns - std::max(0.02, std::abs(cur_rep.tns_ns) * 0.02));
+
+                            std::vector<std::pair<size_t, std::string>> orig_snapshot;
+                            orig_snapshot.reserve(cands.size());
+                            uint32_t probes = 0;
+                            uint32_t accepted_cnt = 0;
+
+                            for (const auto& cc : cands) {
+                                if (probes >= kIncrRecoveryMaxProbes) break;
+                                const size_t cid = cc.cid;
+                                Cell& c = mod.cells[cid];
+                                const auto& fam = get_family(c.type_name);
+                                const double load_pf = std::max(0.0005, cur_rep.cell_load[cid]);
+                                const double in_sl   = std::max(0.015, cur_rep.cell_in_slew[cid]);
+                                const std::string cell_orig = c.type_name;
+                                bool cell_changed = false;
+
+                                // Greedily step down up to 3 tiers (e.g. D6 -> D4 -> D2 -> D1)
+                                // while keeping WNS/TNS strictly above floor and DRC within 0.90x.
+                                constexpr int kMaxStepsPerCell = 3;
+                                for (int step = 0; step < kMaxStepsPerCell && probes < kIncrRecoveryMaxProbes; ++step) {
+                                    const LibertyCell* cur_lc = lib_.find_cell(c.type_name);
+                                    if (!cur_lc) break;
+                                    const int cur_vt = vt_tier(cur_lc->name);
+                                    const double cur_sl = ista.cell_slack(static_cast<CellId>(cid));
+                                    const bool allow_hvt = (cur_vt < 3 && cur_sl > inc_wns_floor + 0.005);
+
+                                    // Pick the largest strictly-smaller DRC-safe neighbor first (smooth
+                                    // one-tier step), or same-area higher-Vt cell if already min-area.
+                                    const LibertyCell* next_lc = nullptr;
+                                    double best_smaller_area = -1.0;
+                                    double best_smaller_d    = std::numeric_limits<double>::infinity();
+                                    int    best_smaller_vt   = -1;
+
+                                    for (const auto* cand : fam) {
+                                        if (cand == cur_lc) continue;
+                                        const double cand_mc = cand->max_output_capacitance();
+                                        if (cfg_.enable_slew_buffering && cand_mc > 0.0 &&
+                                            load_pf > cand_mc * kIncrRecoveryDrcMargin) {
+                                            continue;
+                                        }
+                                        if (cfg_.enable_slew_buffering && cfg_.max_transition_ns > 0.0 &&
+                                            est_cell_slew(*cand, load_pf, in_sl) >
+                                                cfg_.max_transition_ns * kIncrRecoveryDrcMargin) {
+                                            continue;
+                                        }
+                                        if (cand->area + 1e-6 < cur_lc->area) {
+                                            // Prefer one step down (largest area < cur_lc->area) and
+                                            // fastest drive at that tier so tight paths stay closed.
+                                            const double cd = est_cell_delay(*cand, load_pf, in_sl);
+                                            const int cvt   = vt_tier(cand->name);
+                                            if (!next_lc || cand->area > best_smaller_area + 1e-6 ||
+                                                (std::abs(cand->area - best_smaller_area) <= 1e-6 &&
+                                                 (cd + 1e-6 < best_smaller_d ||
+                                                  (std::abs(cd - best_smaller_d) <= 1e-6 && cvt > best_smaller_vt)))) {
+                                                next_lc           = cand;
+                                                best_smaller_area = cand->area;
+                                                best_smaller_d    = cd;
+                                                best_smaller_vt   = cvt;
+                                            }
+                                        }
+                                    }
+                                    if (!next_lc && allow_hvt) {
+                                        int best_vt = cur_vt;
+                                        double best_d = std::numeric_limits<double>::infinity();
+                                        for (const auto* cand : fam) {
+                                            if (cand == cur_lc) continue;
+                                            if (std::abs(cand->area - cur_lc->area) > 1e-6) continue;
+                                            const int cvt = vt_tier(cand->name);
+                                            if (cvt <= cur_vt) continue;
+                                            const double cand_mc = cand->max_output_capacitance();
+                                            if (cfg_.enable_slew_buffering && cand_mc > 0.0 &&
+                                                load_pf > cand_mc * kIncrRecoveryDrcMargin) {
+                                                continue;
+                                            }
+                                            if (cfg_.enable_slew_buffering && cfg_.max_transition_ns > 0.0 &&
+                                                est_cell_slew(*cand, load_pf, in_sl) >
+                                                    cfg_.max_transition_ns * kIncrRecoveryDrcMargin) {
+                                                continue;
+                                            }
+                                            const double cd = est_cell_delay(*cand, load_pf, in_sl);
+                                            if (cvt > best_vt || (cvt == best_vt && cd < best_d)) {
+                                                next_lc = cand;
+                                                best_vt = cvt;
+                                                best_d  = cd;
+                                            }
+                                        }
+                                    }
+                                    if (!next_lc) break;
+
+                                    const std::string prev_name = c.type_name;
+                                    c.type_name = next_lc->name;
+                                    ista.update_cell_type(static_cast<CellId>(cid), c.type_name);
+                                    ++probes;
+
+                                    if (ista.min_slack_ns() >= inc_wns_floor &&
+                                        ista.tns_ns() >= inc_tns_floor) {
+                                        cell_changed = true;
+                                        ++accepted_cnt;
+                                    } else {
+                                        c.type_name = prev_name;
+                                        ista.update_cell_type(static_cast<CellId>(cid), prev_name);
+                                        break;
+                                    }
+                                }
+                                if (cell_changed) {
+                                    orig_snapshot.emplace_back(cid, cell_orig);
+                                }
+                            }
+
+                            if (!orig_snapshot.empty()) {
+                                auto verify_rep = sta::analyze(mod, lib_, cfg_.sta_cfg);
+                                if (verify_rep.ok &&
+                                    verify_rep.min_slack_ns >= inc_wns_floor - 0.002 &&
+                                    verify_rep.tns_ns >= inc_tns_floor - 0.02) {
+                                    cur_rep = std::move(verify_rep);
+                                    last_stats_.downsized_cells += accepted_cnt;
+                                    res.changed = true;
+                                } else {
+                                    for (const auto& [cid, old_name] : orig_snapshot) {
+                                        mod.cells[cid].type_name = old_name;
+                                    }
+                                }
                             }
                         }
                     }

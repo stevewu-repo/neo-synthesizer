@@ -268,6 +268,21 @@ bool emit_module_smt(std::ostream& os,
                 break;
             }
 
+            case CellKind::DynMux: {
+                const uint32_t ew = c.port("Y").width();
+                const uint32_t sw = c.port("S").width();
+                const uint32_t num_elems = c.port("A").width() / ew;
+                std::string s = smt_sig(mod, prefix, c.port("S"));
+                std::string expr = "(_ bv0 " + std::to_string(ew) + ")";
+                for (uint32_t i = num_elems; i-- > 0;) {
+                    std::string elem = smt_sig(mod, prefix, c.port("A").slice(i * ew, ew));
+                    expr = "(ite (= " + s + " (_ bv" + std::to_string(i) + " " +
+                           std::to_string(sw) + ")) " + elem + " " + expr + ")";
+                }
+                os << "(assert (= " << smt_sig(mod, prefix, c.port("Y")) << " " << expr << "))\n";
+                break;
+            }
+
             default:
                 if (error_out) {
                     *error_out = prefix + " cell " + c.name + " (" + cell_kind_name(c.kind) +

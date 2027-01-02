@@ -151,6 +151,18 @@ VerificationResult verify(const Module& mod) {
                     }
                 }
                 break;
+            case CellKind::DynMux:
+                require_port(c, "A", ctx, res);
+                require_port(c, "S", ctx, res);
+                require_port(c, "Y", ctx, res);
+                if (c.has_port("A") && c.has_port("S") && c.has_port("Y")) {
+                    const uint32_t ew = c.port("Y").width();
+                    const uint32_t aw = c.port("A").width();
+                    if (ew == 0 || c.port("S").width() == 0 || aw < ew || (aw % ew) != 0) {
+                        res.add_error(ctx + ": $dynmux A width must be a positive multiple of Y width");
+                    }
+                }
+                break;
             case CellKind::Dff:
             case CellKind::Sdff:
             case CellKind::Adff:
