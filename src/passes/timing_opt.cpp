@@ -1971,12 +1971,13 @@ PassResult TimingOptPass::run(ir::Design& design) {
                 {
                     struct RelBand { double min_rel_slack; double budget_frac; double min_area_mult; };
                     // Descending relative-slack bands: shed heavily upsized (D4/D6+) cells first
-                    // on deep off-WNS cones, then trim moderate D2+ cells down to +30 ps above WNS.
-                    static constexpr std::array<RelBand, 4> kRelBands = {{
+                    // on deep off-WNS cones, then trim moderate D2+ cells down to +15 ps above WNS.
+                    static constexpr std::array<RelBand, 5> kRelBands = {{
                         {0.18, 0.25, 1.15},
-                        {0.09, 0.20, 1.25},
-                        {0.05, 0.15, 1.40},
-                        {0.025, 0.12, 1.80},
+                        {0.09, 0.20, 1.20},
+                        {0.05, 0.16, 1.25},
+                        {0.025, 0.14, 1.35},
+                        {0.015, 0.12, 1.15},
                     }};
                     const double rel_wns_floor = (cur_rep.min_slack_ns >= 0.0)
                                                      ? wns_floor
@@ -2174,22 +2175,32 @@ PassResult TimingOptPass::run(ir::Design& design) {
                 // Batch bands (Phase 2A / 2A.5) cannot safely reclaim individual oversized D2/D4/D6
                 // cells on tight or negative-slack cones (`rel_sl < 25 ps`) because changing 500
                 // near-critical cells simultaneously causes batch interference. Using dirty-cone
-                // IncrementalSta, we test remaining oversized/LVT cells one-by-one in descending
-                // excess-area order, accepting ONLY strictly WNS-neutral & DRC-safe downsizes!
-                // Restricted to <= 20k cells and <= 600 incremental probes (~50-150 ms) so large
-                // 200k-cell SoCs stay fast while block-level datapaths recover near-100% bloat.
+                // IncrementalSta, Sweep 1 reclaims ALL excess-area cells (D8/D6/D4 -> D2 -> D1 -> D0)
+                // in descending excess-area order so D2 cells are never starved behind D4 cells,
+                // and Sweep 2 swaps remaining positive/off-WNS LVT cells to HVT for leakage savings.
+                // Probe budget scales by module size (3000 probes for <=10k cells, ~0.2-0.5s;
+                // 1000 probes for 10k..20k cells) while 200k-cell SoCs stay fast via batch Phase 2A.
                 constexpr size_t   kIncrRecoveryMaxCells     = 20000u;
-                constexpr uint32_t kIncrRecoveryMaxProbes    = 600u;
+                constexpr size_t   kIncrRecoverySmallCells   = 10000u;
+                constexpr uint32_t kIncrRecoverySmallProbes  = 3000u;
+                constexpr uint32_t kIncrRecoveryMedProbes    = 1000u;
+                constexpr uint32_t kIncrRecoveryHvtMinProbes = 600u;  // dedicated budget for Sweep 2 HVT swaps
                 constexpr double   kIncrRecoveryDrcMargin    = 0.90;
                 constexpr double   kIncrRecoveryWnsTolNs     = 0.001; // <= 1 ps WNS noise tolerance
                 if (mod.cells.size() <= kIncrRecoveryMaxCells) {
+                    const uint32_t area_probe_budget =
+                        (mod.cells.size() <= kIncrRecoverySmallCells)
+                            ? kIncrRecoverySmallProbes
+                            : kIncrRecoveryMedProbes;
                     struct CandCell {
                         size_t cid;
                         double excess_area;
                         double slack;
                     };
-                    std::vector<CandCell> cands;
-                    cands.reserve(mod.cells.size() / 4);
+                    std::vector<CandCell> area_cands;
+                    std::vector<CandCell> vt_cands;
+                    area_cands.reserve(mod.cells.size() / 4);
+                    vt_cands.reserve(mod.cells.size() / 4);
                     for (size_t cid = 0; cid < mod.cells.size(); ++cid) {
                         const double sl = (cid < cur_rep.cell_slack.size()) ? cur_rep.cell_slack[cid] : 1e30;
                         if (sl > 1e15) continue;
@@ -2202,18 +2213,23 @@ PassResult TimingOptPass::run(ir::Design& design) {
                         double min_fam_area = std::numeric_limits<double>::infinity();
                         for (const auto* f : fam) min_fam_area = std::min(min_fam_area, f->area);
                         const double excess = cur_lc->area - min_fam_area;
-                        const bool can_vt   = (vt_tier(cur_lc->name) < 3 && sl > wns_floor + 0.005);
-                        if (excess > 1e-4 || can_vt) {
-                            cands.push_back(CandCell{cid, excess, sl});
+                        if (excess > 1e-4) {
+                            area_cands.push_back(CandCell{cid, excess, sl});
+                        } else if (vt_tier(cur_lc->name) < 3 && sl > wns_floor + 0.005) {
+                            vt_cands.push_back(CandCell{cid, 0.0, sl});
                         }
                     }
 
-                    if (!cands.empty()) {
-                        // Largest excess-area cells first (D8/D6/D4 -> D2 -> D1), then higher slack.
-                        std::sort(cands.begin(), cands.end(), [](const CandCell& a, const CandCell& b) {
+                    if (!area_cands.empty() || !vt_cands.empty()) {
+                        // Sweep 1: largest excess-area cells first (D8/D6/D4 -> D2 -> D1 -> D0).
+                        std::sort(area_cands.begin(), area_cands.end(), [](const CandCell& a, const CandCell& b) {
                             if (std::abs(a.excess_area - b.excess_area) > 1e-4) {
                                 return a.excess_area > b.excess_area;
                             }
+                            return a.slack > b.slack;
+                        });
+                        // Sweep 2: highest-slack LVT cells first for maximum HVT hit rate.
+                        std::sort(vt_cands.begin(), vt_cands.end(), [](const CandCell& a, const CandCell& b) {
                             return a.slack > b.slack;
                         });
 
@@ -2233,113 +2249,131 @@ PassResult TimingOptPass::run(ir::Design& design) {
                                     ? -1e-6
                                     : (cur_rep.tns_ns - std::max(0.02, std::abs(cur_rep.tns_ns) * 0.02));
 
-                            std::vector<std::pair<size_t, std::string>> orig_snapshot;
-                            orig_snapshot.reserve(cands.size());
-                            uint32_t probes = 0;
+                            std::unordered_map<size_t, std::string> orig_snapshot;
+                            orig_snapshot.reserve(area_cands.size() + vt_cands.size());
                             uint32_t accepted_cnt = 0;
 
-                            for (const auto& cc : cands) {
-                                if (probes >= kIncrRecoveryMaxProbes) break;
-                                const size_t cid = cc.cid;
-                                Cell& c = mod.cells[cid];
-                                const auto& fam = get_family(c.type_name);
-                                const double load_pf = std::max(0.0005, cur_rep.cell_load[cid]);
-                                const double in_sl   = std::max(0.015, cur_rep.cell_in_slew[cid]);
-                                const std::string cell_orig = c.type_name;
-                                bool cell_changed = false;
+                            auto record_orig = [&](size_t cid, const std::string& orig) {
+                                orig_snapshot.emplace(cid, orig);
+                            };
 
-                                // Greedily step down up to 3 tiers (e.g. D6 -> D4 -> D2 -> D1)
-                                // while keeping WNS/TNS strictly above floor and DRC within 0.90x.
-                                constexpr int kMaxStepsPerCell = 3;
-                                for (int step = 0; step < kMaxStepsPerCell && probes < kIncrRecoveryMaxProbes; ++step) {
-                                    const LibertyCell* cur_lc = lib_.find_cell(c.type_name);
-                                    if (!cur_lc) break;
-                                    const int cur_vt = vt_tier(cur_lc->name);
-                                    const double cur_sl = ista.cell_slack(static_cast<CellId>(cid));
-                                    const bool allow_hvt = (cur_vt < 3 && cur_sl > inc_wns_floor + 0.005);
+                            auto try_downsize_list = [&](const std::vector<CandCell>& list,
+                                                         uint32_t max_probes,
+                                                         bool allow_area_step,
+                                                         bool allow_vt_step) {
+                                uint32_t probes = 0;
+                                for (const auto& cc : list) {
+                                    if (probes >= max_probes) break;
+                                    const size_t cid = cc.cid;
+                                    Cell& c = mod.cells[cid];
+                                    const auto& fam = get_family(c.type_name);
+                                    const double load_pf = std::max(0.0005, cur_rep.cell_load[cid]);
+                                    const double in_sl   = std::max(0.015, cur_rep.cell_in_slew[cid]);
+                                    const std::string cell_orig = c.type_name;
+                                    bool cell_changed = false;
 
-                                    // Pick the largest strictly-smaller DRC-safe neighbor first (smooth
-                                    // one-tier step), or same-area higher-Vt cell if already min-area.
-                                    const LibertyCell* next_lc = nullptr;
-                                    double best_smaller_area = -1.0;
-                                    double best_smaller_d    = std::numeric_limits<double>::infinity();
-                                    int    best_smaller_vt   = -1;
+                                    // Up to 4 tiers (e.g. D6 -> D4 -> D2 -> D1 -> D0) per cell.
+                                    constexpr int kMaxStepsPerCell = 4;
+                                    for (int step = 0; step < kMaxStepsPerCell && probes < max_probes; ++step) {
+                                        const LibertyCell* cur_lc = lib_.find_cell(c.type_name);
+                                        if (!cur_lc) break;
+                                        const int cur_vt = vt_tier(cur_lc->name);
+                                        const double cur_sl = ista.cell_slack(static_cast<CellId>(cid));
+                                        const bool can_vt = allow_vt_step && (cur_vt < 3 && cur_sl > inc_wns_floor + 0.005);
 
-                                    for (const auto* cand : fam) {
-                                        if (cand == cur_lc) continue;
-                                        const double cand_mc = cand->max_output_capacitance();
-                                        if (cfg_.enable_slew_buffering && cand_mc > 0.0 &&
-                                            load_pf > cand_mc * kIncrRecoveryDrcMargin) {
-                                            continue;
-                                        }
-                                        if (cfg_.enable_slew_buffering && cfg_.max_transition_ns > 0.0 &&
-                                            est_cell_slew(*cand, load_pf, in_sl) >
-                                                cfg_.max_transition_ns * kIncrRecoveryDrcMargin) {
-                                            continue;
-                                        }
-                                        if (cand->area + 1e-6 < cur_lc->area) {
-                                            // Prefer one step down (largest area < cur_lc->area) and
-                                            // fastest drive at that tier so tight paths stay closed.
-                                            const double cd = est_cell_delay(*cand, load_pf, in_sl);
-                                            const int cvt   = vt_tier(cand->name);
-                                            if (!next_lc || cand->area > best_smaller_area + 1e-6 ||
-                                                (std::abs(cand->area - best_smaller_area) <= 1e-6 &&
-                                                 (cd + 1e-6 < best_smaller_d ||
-                                                  (std::abs(cd - best_smaller_d) <= 1e-6 && cvt > best_smaller_vt)))) {
-                                                next_lc           = cand;
-                                                best_smaller_area = cand->area;
-                                                best_smaller_d    = cd;
-                                                best_smaller_vt   = cvt;
+                                        const LibertyCell* next_lc = nullptr;
+                                        if (allow_area_step) {
+                                            double best_smaller_area = -1.0;
+                                            double best_smaller_d    = std::numeric_limits<double>::infinity();
+                                            int    best_smaller_vt   = -1;
+                                            for (const auto* cand : fam) {
+                                                if (cand == cur_lc) continue;
+                                                if (cand->area + 1e-6 >= cur_lc->area) continue;
+                                                const double cand_mc = cand->max_output_capacitance();
+                                                if (cfg_.enable_slew_buffering && cand_mc > 0.0 &&
+                                                    load_pf > cand_mc * kIncrRecoveryDrcMargin) {
+                                                    continue;
+                                                }
+                                                if (cfg_.enable_slew_buffering && cfg_.max_transition_ns > 0.0 &&
+                                                    est_cell_slew(*cand, load_pf, in_sl) >
+                                                        cfg_.max_transition_ns * kIncrRecoveryDrcMargin) {
+                                                    continue;
+                                                }
+                                                const double cd = est_cell_delay(*cand, load_pf, in_sl);
+                                                const int cvt   = vt_tier(cand->name);
+                                                if (!next_lc || cand->area > best_smaller_area + 1e-6 ||
+                                                    (std::abs(cand->area - best_smaller_area) <= 1e-6 &&
+                                                     (cd + 1e-6 < best_smaller_d ||
+                                                      (std::abs(cd - best_smaller_d) <= 1e-6 && cvt > best_smaller_vt)))) {
+                                                    next_lc           = cand;
+                                                    best_smaller_area = cand->area;
+                                                    best_smaller_d    = cd;
+                                                    best_smaller_vt   = cvt;
+                                                }
                                             }
+                                        }
+                                        if (!next_lc && can_vt) {
+                                            int best_vt = cur_vt;
+                                            double best_d = std::numeric_limits<double>::infinity();
+                                            for (const auto* cand : fam) {
+                                                if (cand == cur_lc) continue;
+                                                if (std::abs(cand->area - cur_lc->area) > 1e-6) continue;
+                                                const int cvt = vt_tier(cand->name);
+                                                if (cvt <= cur_vt) continue;
+                                                const double cand_mc = cand->max_output_capacitance();
+                                                if (cfg_.enable_slew_buffering && cand_mc > 0.0 &&
+                                                    load_pf > cand_mc * kIncrRecoveryDrcMargin) {
+                                                    continue;
+                                                }
+                                                if (cfg_.enable_slew_buffering && cfg_.max_transition_ns > 0.0 &&
+                                                    est_cell_slew(*cand, load_pf, in_sl) >
+                                                        cfg_.max_transition_ns * kIncrRecoveryDrcMargin) {
+                                                    continue;
+                                                }
+                                                const double cd = est_cell_delay(*cand, load_pf, in_sl);
+                                                if (cvt > best_vt || (cvt == best_vt && cd < best_d)) {
+                                                    next_lc = cand;
+                                                    best_vt = cvt;
+                                                    best_d  = cd;
+                                                }
+                                            }
+                                        }
+                                        if (!next_lc) break;
+
+                                        const std::string prev_name = c.type_name;
+                                        c.type_name = next_lc->name;
+                                        ista.update_cell_type(static_cast<CellId>(cid), c.type_name);
+                                        ++probes;
+
+                                        if (ista.min_slack_ns() >= inc_wns_floor &&
+                                            ista.tns_ns() >= inc_tns_floor) {
+                                            cell_changed = true;
+                                            ++accepted_cnt;
+                                        } else {
+                                            c.type_name = prev_name;
+                                            ista.update_cell_type(static_cast<CellId>(cid), prev_name);
+                                            break;
                                         }
                                     }
-                                    if (!next_lc && allow_hvt) {
-                                        int best_vt = cur_vt;
-                                        double best_d = std::numeric_limits<double>::infinity();
-                                        for (const auto* cand : fam) {
-                                            if (cand == cur_lc) continue;
-                                            if (std::abs(cand->area - cur_lc->area) > 1e-6) continue;
-                                            const int cvt = vt_tier(cand->name);
-                                            if (cvt <= cur_vt) continue;
-                                            const double cand_mc = cand->max_output_capacitance();
-                                            if (cfg_.enable_slew_buffering && cand_mc > 0.0 &&
-                                                load_pf > cand_mc * kIncrRecoveryDrcMargin) {
-                                                continue;
-                                            }
-                                            if (cfg_.enable_slew_buffering && cfg_.max_transition_ns > 0.0 &&
-                                                est_cell_slew(*cand, load_pf, in_sl) >
-                                                    cfg_.max_transition_ns * kIncrRecoveryDrcMargin) {
-                                                continue;
-                                            }
-                                            const double cd = est_cell_delay(*cand, load_pf, in_sl);
-                                            if (cvt > best_vt || (cvt == best_vt && cd < best_d)) {
-                                                next_lc = cand;
-                                                best_vt = cvt;
-                                                best_d  = cd;
-                                            }
-                                        }
-                                    }
-                                    if (!next_lc) break;
-
-                                    const std::string prev_name = c.type_name;
-                                    c.type_name = next_lc->name;
-                                    ista.update_cell_type(static_cast<CellId>(cid), c.type_name);
-                                    ++probes;
-
-                                    if (ista.min_slack_ns() >= inc_wns_floor &&
-                                        ista.tns_ns() >= inc_tns_floor) {
-                                        cell_changed = true;
-                                        ++accepted_cnt;
-                                    } else {
-                                        c.type_name = prev_name;
-                                        ista.update_cell_type(static_cast<CellId>(cid), prev_name);
-                                        break;
-                                    }
+                                    if (cell_changed) record_orig(cid, cell_orig);
                                 }
-                                if (cell_changed) {
-                                    orig_snapshot.emplace_back(cid, cell_orig);
+                                return probes;
+                            };
+
+                            // Sweep 1: strictly excess-area downsizing (D8/D6/D4 -> D2 -> D1 -> D0).
+                            const uint32_t used_area =
+                                try_downsize_list(area_cands, area_probe_budget, true, false);
+                            // Sweep 2: equal-area multi-Vt HVT recovery on remaining positive/off-WNS cells.
+                            const uint32_t vt_budget = std::max(
+                                kIncrRecoveryHvtMinProbes,
+                                (area_probe_budget > used_area) ? (area_probe_budget - used_area) : 0u);
+                            // Include cells that reached min-area during Sweep 1 as HVT candidates too.
+                            for (const auto& cc : area_cands) {
+                                if (vt_tier(mod.cells[cc.cid].type_name) < 3) {
+                                    vt_cands.push_back(cc);
                                 }
                             }
+                            try_downsize_list(vt_cands, vt_budget, false, true);
 
                             if (!orig_snapshot.empty()) {
                                 auto verify_rep = sta::analyze(mod, lib_, cfg_.sta_cfg);

@@ -632,4 +632,66 @@ NEO_TEST(bitblast_three_tier_sparse_prefix_adders_and_sat_cec) {
     NEO_EXPECT_EQ(eq.status, formal::EquivStatus::Equivalent);
     NEO_EXPECT_EQ(eq.checked_output_bits, 48u);
 }
+
+NEO_TEST(opt_clean_paar_gf2_xor_factoring_and_sat_cec) {
+    // Verify depth-bounded Paar's cross-output GF(2) XOR pair extraction on an 8-output
+    // linear parity matrix (CRC/BCH/CLMUL pattern): even when individual trees are already
+    // shallow (depth 4), Paar extracts shared pairs across outputs to cut GXor count by >=25%
+    // while preserving 100% formal equivalence via SAT CEC.
+    auto make_parity_design = []() {
+        ir::Design d;
+        ir::Module& m = d.add_module("gf2_matrix");
+        d.top_module = m.id;
+        auto x = m.add_wire("x", 16, ir::PortDir::Input);
+        auto y = m.add_wire("y",  8, ir::PortDir::Output);
+
+        // 8 dense parity rows over 16 inputs with overlapping 4-bit/8-bit subsets.
+        const uint16_t rows[8] = {
+            0x0FFF, 0x0FF3, 0x0FC7, 0x3F0F,
+            0x3FF0, 0xC0FF, 0xF0FF, 0x55FF,
+        };
+        for (uint32_t r = 0; r < 8; ++r) {
+            std::vector<ir::SigBit> leaves;
+            for (uint32_t b = 0; b < 16; ++b) {
+                if (rows[r] & (1u << b)) leaves.push_back(ir::SigBit::from_wire(x, b));
+            }
+            // Build an already-balanced binary XOR tree per output (depth <= 4).
+            std::vector<ir::SigBit> cur = leaves;
+            while (cur.size() > 1) {
+                std::vector<ir::SigBit> next;
+                for (size_t i = 0; i < cur.size(); i += 2) {
+                    if (i + 1 < cur.size()) {
+                        auto nw = m.add_temp_wire("xr", 1);
+                        m.add_anon_cell("xor", ir::CellKind::GXor,
+                                        {{"A", ir::SigSpec(cur[i])},
+                                         {"B", ir::SigSpec(cur[i + 1])},
+                                         {"Y", m.wire_sig(nw)}});
+                        next.push_back(ir::SigBit::from_wire(nw, 0));
+                    } else {
+                        next.push_back(cur[i]);
+                    }
+                }
+                cur = std::move(next);
+            }
+            m.connect(ir::SigSpec(ir::SigBit::from_wire(y, r)), ir::SigSpec(cur[0]));
+        }
+        m.rebuild_indices();
+        return d;
+    };
+
+    ir::Design d_gold = make_parity_design();
+    ir::Design d_opt  = make_parity_design();
+    const size_t before_xors = d_opt.modules[*d_opt.top_module].cells.size();
+
+    passes::OptCleanPass oc;
+    NEO_EXPECT(oc.run(d_opt).ok);
+    const size_t after_xors = d_opt.modules[*d_opt.top_module].cells.size();
+
+    // Paar's algorithm must significantly shrink GXor count via cross-output sharing.
+    NEO_EXPECT(after_xors * 100 < before_xors * 75);
+
+    auto eq = formal::check_equiv(d_gold, d_opt);
+    NEO_EXPECT_EQ(eq.status, formal::EquivStatus::Equivalent);
+    NEO_EXPECT_EQ(eq.checked_output_bits, 8u);
+}
 #endif

@@ -1814,9 +1814,12 @@ const LibertyCell* LibertyLibrary::find_clock_gate(bool posedge,
         return a->name < b->name;
     });
     const double min_area = cands.front()->area;
+    // Scale target ICG area multiplier with fanout bank size so 48..96-flop banks pick
+    // medium/high-drive ICGs (e.g. D4/D6) while small 4..16-flop banks stay compact (D1/D2).
     double target_mult = 1.0;
-    if (fanout_hint > 32) target_mult = 1.65;
-    else if (fanout_hint > 16) target_mult = 1.25;
+    if (fanout_hint >= 48) target_mult = 2.20;
+    else if (fanout_hint >= 24) target_mult = 1.65;
+    else if (fanout_hint >= 12) target_mult = 1.25;
     else if (fanout_hint > 8) target_mult = 1.10;
 
     const LibertyCell* chosen = cands.front();

@@ -36,7 +36,10 @@ struct TechmapConfig {
     bool map_adders         = true;
     bool infer_clock_gating = false;
     uint32_t min_icg_fanout = 4;
-    uint32_t max_icg_fanout = 32;
+    // Maximum flops driven by one ICG cell (also bounded dynamically by the chosen ICG's
+    // Liberty `max_capacitance` in techmap.cpp); 96 matches DC's 1-ICG-per-entry packing on
+    // 32..80-bit CAM/TLB/trie banks instead of splitting them into 2-3 smaller ICGs.
+    uint32_t max_icg_fanout = 96;
     uint32_t max_cuts_per_node = 12;
     /// When > 0.0, run Delay-optimal Pass 0 + Required-Time-Constrained Exact-Area recovery
     /// (maps critical cones for minimum delay and non-critical cones for minimum exact area).

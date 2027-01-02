@@ -3586,4 +3586,111 @@ library(test_ck_dont_use) {
     NEO_EXPECT_EQ(dfq_cnt, 16u);
     NEO_EXPECT_EQ(edfq_cnt, 0u);
 }
+
+NEO_TEST(icg_wide_bank_drc_safe_fanout_packing) {
+    // Verify 64-flop bank packing:
+    //  (a) With sufficient ICG max_capacitance (0.20 pF >= 64 * 0.002 / 0.85), default
+    //      `max_icg_fanout = 96` packs all 64 flops under ONE higher-drive CKLNQD4 ICG.
+    //  (b) With tight ICG max_capacitance (0.05 pF -> floor(0.85*0.05/0.002)=21 flops/ICG),
+    //      the dynamic DRC guard splits the 64 flops across 4 ICGs so max_cap is respected.
+    auto make_lib = [](double cg_max_cap) {
+        std::string txt = R"LIB(
+library(test_icg_fo) {
+  time_unit : "1ns";
+  capacitive_load_unit (1, pf);
+  cell(INV_X1) {
+    area : 0.50;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(ZN) { direction : output; function : "!A"; }
+  }
+  cell(MUX2_X1) {
+    area : 1.20;
+    pin(A) { direction : input; capacitance : 0.002; }
+    pin(B) { direction : input; capacitance : 0.002; }
+    pin(S) { direction : input; capacitance : 0.002; }
+    pin(Z) { direction : output; function : "((!S & A) | (S & B))"; }
+  }
+  cell(DFQ_X1) {
+    area : 1.89;
+    ff(IQ, IQN) { clocked_on : "CK"; next_state : "D"; }
+    pin(CK) { direction : input; clock : true; capacitance : 0.002; }
+    pin(D)  { direction : input; capacitance : 0.002; }
+    pin(Q)  { direction : output; function : "IQ"; }
+  }
+  cell(CKLNQD1) {
+    area : 1.80;
+    clock_gating_integrated_cell : latch_posedge_precontrol;
+    pin(CP) { direction : input; clock : true; clock_gate_clock_pin : true; capacitance : 0.003; }
+    pin(E)  { direction : input; clock_gate_enable_pin : true; capacitance : 0.002; }
+    pin(TE) { direction : input; clock_gate_test_pin : true; capacitance : 0.002; }
+    pin(Q)  { direction : output; clock_gate_out_pin : true; state_function : "CP*QD"; max_capacitance : )LIB" +
+            std::to_string(cg_max_cap * 0.5) + R"LIB(; }
+  }
+  cell(CKLNQD4) {
+    area : 3.20;
+    clock_gating_integrated_cell : latch_posedge_precontrol;
+    pin(CP) { direction : input; clock : true; clock_gate_clock_pin : true; capacitance : 0.003; }
+    pin(E)  { direction : input; clock_gate_enable_pin : true; capacitance : 0.002; }
+    pin(TE) { direction : input; clock_gate_test_pin : true; capacitance : 0.002; }
+    pin(Q)  { direction : output; clock_gate_out_pin : true; state_function : "CP*QD"; max_capacitance : )LIB" +
+            std::to_string(cg_max_cap) + R"LIB(; }
+  }
+}
+)LIB";
+        return tech::LibertyLibrary::parse_string(txt);
+    };
+
+    auto make_bank64 = []() {
+        ir::Design des;
+        ir::Module& mod = des.add_module("bank64");
+        des.top_module = mod.id;
+        auto clk = mod.add_wire("clk", 1, ir::PortDir::Input);
+        auto en  = mod.add_wire("en",  1, ir::PortDir::Input);
+        auto d   = mod.add_wire("d",  64, ir::PortDir::Input);
+        auto q   = mod.add_wire("q",  64, ir::PortDir::Output);
+        for (uint32_t i = 0; i < 64; ++i) {
+            auto nxt = mod.add_temp_wire("nxt", 1);
+            ir::SigSpec qi(ir::SigBit::from_wire(q, i));
+            ir::SigSpec di(ir::SigBit::from_wire(d, i));
+            mod.add_anon_cell("mux", ir::CellKind::GMux,
+                              {{"A", qi}, {"B", di}, {"S", mod.wire_sig(en)}, {"Y", mod.wire_sig(nxt)}});
+            mod.add_anon_cell("dff", ir::CellKind::GDff,
+                              {{"CLK", mod.wire_sig(clk)}, {"D", mod.wire_sig(nxt)}, {"Q", qi}});
+        }
+        mod.rebuild_indices();
+        return des;
+    };
+
+    // (a) High max_cap (0.20 pF): 64 flops pack into 1 single CKLNQD4 ICG!
+    {
+        auto lib = make_lib(0.20);
+        NEO_EXPECT(lib.has_value());
+        ir::Design des = make_bank64();
+        passes::TechmapConfig tcfg;
+        tcfg.infer_clock_gating = true;
+        passes::TechmapPass tm(*lib, tcfg);
+        NEO_EXPECT(tm.run(des).ok);
+        size_t icgs = 0;
+        for (const auto& c : des.modules[*des.top_module].cells) {
+            if (c.type_name.rfind("CKLNQ", 0) == 0) ++icgs;
+        }
+        NEO_EXPECT_EQ(icgs, 1u);
+    }
+
+    // (b) Tight max_cap (0.05 pF -> 21 flops/ICG): dynamically splits into 4 ICGs!
+    {
+        auto lib = make_lib(0.05);
+        NEO_EXPECT(lib.has_value());
+        ir::Design des = make_bank64();
+        passes::TechmapConfig tcfg;
+        tcfg.infer_clock_gating = true;
+        passes::TechmapPass tm(*lib, tcfg);
+        NEO_EXPECT(tm.run(des).ok);
+        size_t icgs = 0;
+        for (const auto& c : des.modules[*des.top_module].cells) {
+            if (c.type_name.rfind("CKLNQ", 0) == 0) ++icgs;
+        }
+        NEO_EXPECT_EQ(icgs, 4u);
+    }
+}
 #endif

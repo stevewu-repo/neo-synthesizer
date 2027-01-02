@@ -941,12 +941,20 @@ AbcMapResult run_abc_opt_and_map(ir::Module& mod,
     auto emit_nf_cmd = [&](std::ostream& sc) {
         if (cfg.target_delay_ns > 0.0) {
             const double target_ps = cfg.target_delay_ns * 1000.0 * delay_margin;
+            // Allow 6% delay relaxation (`-R 6`) during global high-effort mapping (not
+            // critical-window fast remap) so designs whose min `.genlib` delay exceeds `-D`
+            // still keep area-recovery headroom (preserving compact MUX2N/AOI22 cells instead
+            // of shattering them into 2x more ND2/OAI21 gates at 0 ps slack).
+            constexpr int kNfDelayRelaxPct = 6;
             sc << std::fixed << std::setprecision(1)
                << "&nf -D " << target_ps
                << " -C " << nf_c
                << " -F " << nf_f
-               << " -A " << nf_a
-               << (cfg.high_effort ? " -p -v\n" : "\n");
+               << " -A " << nf_a;
+            if (cfg.high_effort && !cfg.fast_cells_only) {
+                sc << " -R " << kNfDelayRelaxPct;
+            }
+            sc << (cfg.high_effort ? " -p -v\n" : "\n");
         } else {
             sc << "&nf -C " << nf_c
                << " -F " << nf_f

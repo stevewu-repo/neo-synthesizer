@@ -3704,6 +3704,41 @@ bool map_module(Module& mod,
             });
             if (bank.size() < min_fo && !any_lacks_edfq) continue;
 
+            // Dynamically cap ICG fanout to 85% of the chosen ICG's Liberty `max_capacitance`
+            // divided by the bank's flop clock-pin capacitance so wider 48..96-flop banks stay
+            // DRC-clean on every standard-cell library.
+            constexpr double kIcgMaxCapGuard = 0.85;
+            uint32_t bank_max_fo = max_fo;
+            if (const LibertyCell* probe_cg = lib.find_clock_gate(
+                    pos, static_cast<uint32_t>(std::min<size_t>(bank.size(), max_fo)),
+                    /*allow_dont_use_fallback=*/true)) {
+                const double mc = probe_cg->max_output_capacitance();
+                if (mc > 0.0) {
+                    double sum_clk_cap = 0.0;
+                    uint32_t cap_cnt = 0;
+                    for (size_t idx : bank) {
+                        bool dummy_inv = false;
+                        if (const LibertyCell* pc = find_seq_cell(lib, seq_cells[idx], false, dummy_inv)) {
+                            for (const auto& p : pc->pins) {
+                                if (p.is_clock && p.capacitance > 0.0) {
+                                    sum_clk_cap += p.capacitance;
+                                    ++cap_cnt;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (cap_cnt > 0 && sum_clk_cap > 0.0) {
+                        const double avg_clk_cap = sum_clk_cap / static_cast<double>(cap_cnt);
+                        const uint32_t cap_fo = static_cast<uint32_t>(
+                            std::floor((mc * kIcgMaxCapGuard) / avg_clk_cap));
+                        if (cap_fo >= min_fo) {
+                            bank_max_fo = std::min(bank_max_fo, cap_fo);
+                        }
+                    }
+                }
+            }
+
             // Check area profitability when EDFQ exists for every flop in the bank.
             if (!any_lacks_edfq) {
                 double edfq_area = 0.0;
@@ -3715,8 +3750,8 @@ bool map_module(Module& mod,
                     if (ec) edfq_area += ec->area;
                     if (pc) icg_bank_area += pc->area;
                 }
-                for (size_t off = 0; off < bank.size(); off += max_fo) {
-                    const uint32_t ch = static_cast<uint32_t>(std::min<size_t>(max_fo, bank.size() - off));
+                for (size_t off = 0; off < bank.size(); off += bank_max_fo) {
+                    const uint32_t ch = static_cast<uint32_t>(std::min<size_t>(bank_max_fo, bank.size() - off));
                     const LibertyCell* cg = lib.find_clock_gate(pos, ch, /*allow_dont_use_fallback=*/true);
                     if (cg) icg_bank_area += cg->area;
                 }
@@ -3726,8 +3761,8 @@ bool map_module(Module& mod,
             const SigBit clk_bit = dff_clk[bank.front()];
             const SigBit en_bit  = *dff_en[bank.front()];
 
-            for (size_t off = 0; off < bank.size(); off += max_fo) {
-                const size_t end = std::min<size_t>(off + max_fo, bank.size());
+            for (size_t off = 0; off < bank.size(); off += bank_max_fo) {
+                const size_t end = std::min<size_t>(off + bank_max_fo, bank.size());
                 const uint32_t ch_sz = static_cast<uint32_t>(end - off);
                 const LibertyCell* cg = lib.find_clock_gate(pos, ch_sz, /*allow_dont_use_fallback=*/true);
                 if (!cg || !cg->icg.has_value()) continue;
