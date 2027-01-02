@@ -31,8 +31,8 @@ module ram_ahb import cvw::*; #(parameter cvw_t P,
 );
 
   localparam                   DEPTH = (RANGE+1)/64'(64'(P.XLEN)/8);  // RANGE is a mask (size-1), DEPTH is in XLEN-bit words
-  localparam                   ADDR_WIDTH = $clog2(DEPTH);
-  localparam OFFSET     = $clog2(P.XLEN/8);
+  localparam                   ADDR_WIDTH = cvw::_fm_clog2(DEPTH);
+  localparam OFFSET     = cvw::_fm_clog2(P.XLEN/8);
 
   logic [P.PA_BITS-1:0]        HADDRD, RamAddr;
   logic                        initTrans;

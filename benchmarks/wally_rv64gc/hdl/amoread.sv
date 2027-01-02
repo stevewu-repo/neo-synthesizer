@@ -24,7 +24,7 @@ module amoread import cvw::*; #(parameter cvw_t P, parameter bit ZABHA_SUPPORTED
   output logic [P.XLEN-1:0] AMOReadDataM
 );
 
-  localparam ADRBITS = $clog2(P.LLEN/8);
+  localparam ADRBITS = cvw::_fm_clog2(P.LLEN/8);
   logic [ADRBITS-1:0] LaneAdrM;
   logic [7:0] ByteM;
   logic [15:0] HalfwordM;
@@ -54,9 +54,11 @@ module amoread import cvw::*; #(parameter cvw_t P, parameter bit ZABHA_SUPPORTED
 
   // Distributed AND-OR mux: gate each operand by its width decode, then OR the results.
   // Unsupported widths produce zero.
+  // Formality 2018.06 rejects struct-parameter width casts _FM_XLEN'(...) (FMR_VLOG-481).
+  localparam int _FM_XLEN = P.XLEN;
   assign AMOReadDataM =
-    ({P.XLEN{SizeM == 2'b00}} & P.XLEN'(ByteM)) |
-    ({P.XLEN{SizeM == 2'b01}} & P.XLEN'(HalfwordM)) |
-    ({P.XLEN{SizeM == 2'b10}} & P.XLEN'(WordM)) |
-    ({P.XLEN{SizeM == 2'b11}} & P.XLEN'(DblWordM));
+    ({P.XLEN{SizeM == 2'b00}} & _FM_XLEN'(ByteM)) |
+    ({P.XLEN{SizeM == 2'b01}} & _FM_XLEN'(HalfwordM)) |
+    ({P.XLEN{SizeM == 2'b10}} & _FM_XLEN'(WordM)) |
+    ({P.XLEN{SizeM == 2'b11}} & _FM_XLEN'(DblWordM));
 endmodule

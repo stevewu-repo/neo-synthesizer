@@ -32,7 +32,7 @@ module cacheLRU
   output logic [NUMWAYS-1:0]  VictimWay        // LRU selects a victim to evict
 );
 
-  localparam                           LOGNUMWAYS = $clog2(NUMWAYS);
+  localparam                           LOGNUMWAYS = cvw::_fm_clog2(NUMWAYS);
 
   logic [NUMWAYS-2:0]                  LRUMemory [NUMSETS-1:0];
   logic [NUMWAYS-2:0]                  CurrLRU, NextLRU, ReadLRU, BypassedLRU;

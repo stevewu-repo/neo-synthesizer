@@ -29,7 +29,7 @@ module cvtshiftcalc import cvw::*; #(parameter cvw_t P) (
   output logic [P.CVTLEN+P.NF:0]   CvtShiftIn          // number to be shifted
 );
 
-  logic [$clog2(P.NF):0]           ResNegNF;           // the result's fraction length negated (-NF)
+  logic [cvw::_fm_clog2(P.NF):0]           ResNegNF;           // the result's fraction length negated (-NF)
 
   ///////////////////////////////////////////////////////////////////////////
   // shifter
@@ -61,33 +61,33 @@ module cvtshiftcalc import cvw::*; #(parameter cvw_t P) (
 
   // choose the negative of the fraction size
   if (P.FPSIZES == 1) begin
-    assign ResNegNF = -($clog2(P.NF)+1)'(P.NF);
+    assign ResNegNF = -(cvw::_fm_clog2(P.NF)+1)'(P.NF);
 
   end else if (P.FPSIZES == 2) begin
-    assign ResNegNF = OutFmt ? -($clog2(P.NF)+1)'(P.NF) : -($clog2(P.NF)+1)'(P.NF1);
+    assign ResNegNF = OutFmt ? -(cvw::_fm_clog2(P.NF)+1)'(P.NF) : -(cvw::_fm_clog2(P.NF)+1)'(P.NF1);
 
   end else if (P.FPSIZES == 3) begin
     always_comb
       case (OutFmt)
-        P.FMT:  ResNegNF  = -($clog2(P.NF)+1)'(P.NF);
-        P.FMT1: ResNegNF  = -($clog2(P.NF)+1)'(P.NF1);
-        P.FMT2: ResNegNF  = -($clog2(P.NF)+1)'(P.NF2);
+        P.FMT:  ResNegNF  = -(cvw::_fm_clog2(P.NF)+1)'(P.NF);
+        P.FMT1: ResNegNF  = -(cvw::_fm_clog2(P.NF)+1)'(P.NF1);
+        P.FMT2: ResNegNF  = -(cvw::_fm_clog2(P.NF)+1)'(P.NF2);
         default: ResNegNF = '0; // Not used for floating-point so don't care, but convert to unsigned long has OutFmt = 11.
       endcase
 
   end else if (P.FPSIZES == 4) begin
     always_comb
       case (OutFmt)
-        P.Q_FMT: ResNegNF = -($clog2(P.NF)+1)'(P.Q_NF);
-        P.D_FMT: ResNegNF = -($clog2(P.NF)+1)'(P.D_NF);
-        P.S_FMT: ResNegNF = -($clog2(P.NF)+1)'(P.S_NF);
-        P.H_FMT: ResNegNF = -($clog2(P.NF)+1)'(P.H_NF);
+        P.Q_FMT: ResNegNF = -(cvw::_fm_clog2(P.NF)+1)'(P.Q_NF);
+        P.D_FMT: ResNegNF = -(cvw::_fm_clog2(P.NF)+1)'(P.D_NF);
+        P.S_FMT: ResNegNF = -(cvw::_fm_clog2(P.NF)+1)'(P.S_NF);
+        P.H_FMT: ResNegNF = -(cvw::_fm_clog2(P.NF)+1)'(P.H_NF);
       endcase
   end
 
   // determine if the result underflows: int/fp -> fp
   //      - if the first 1 is shifted out of the result then the result underflows
   //      - integer to fp conversions can't underflow
-  assign CvtResUf = ($signed(CvtCe) < $signed({{P.NE-$clog2(P.NF){1'b1}}, ResNegNF})) & ~XZero & ~IntToFp;
+  assign CvtResUf = ($signed(CvtCe) < $signed({{P.NE-cvw::_fm_clog2(P.NF){1'b1}}, ResNegNF})) & ~XZero & ~IntToFp;
 
 endmodule

@@ -350,6 +350,18 @@ typedef struct packed {
   int           INTDIVb;
 } cvw_t;
 
+
+  // Formality 2018.06 rejects cvw::_fm_clog2() on struct-parameter expressions (FMR_VLOG-133).
+  // This IEEE 1800 constant function is semantically identical to cvw::_fm_clog2().
+  function automatic integer _fm_clog2(input integer val);
+    integer i;
+    begin
+      val = val - 1;
+      for (i = 0; val > 0; i = i + 1) val = val >> 1;
+      _fm_clog2 = i;
+    end
+  endfunction
+
 endpackage
 
 `endif

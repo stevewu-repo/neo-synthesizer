@@ -19,9 +19,9 @@
 module ram2p1r1wbe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 1024, WIDTH = 68) (
   input  logic                     clk,
   input  logic                     ce1, ce2,
-  input  logic [$clog2(DEPTH)-1:0] ra1,
+  input  logic [cvw::_fm_clog2(DEPTH)-1:0] ra1,
   input  logic [WIDTH-1:0]         wd2,
-  input  logic [$clog2(DEPTH)-1:0] wa2,
+  input  logic [cvw::_fm_clog2(DEPTH)-1:0] wa2,
   input  logic                     we2,
   input  logic [(WIDTH-1)/8:0]     bwe2,
   output logic [WIDTH-1:0]         rd1
@@ -76,22 +76,22 @@ module ram2p1r1wbe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 1024, WIDTH 
     logic [SRAMWIDTH-1:0]     RD1Sets[SRAMNUMSETS-1:0];
     logic [SRAMNUMSETS-1:0]   SRAMBitMaskPre;
     logic [SRAMWIDTH-1:0]     SRAMBitMask;
-    logic [$clog2(DEPTH)-1:0] RA1Q;
+    logic [cvw::_fm_clog2(DEPTH)-1:0] RA1Q;
 
-    onehotdecoder #($clog2(SRAMNUMSETS)) oh1(wa2[$clog2(SRAMNUMSETS)-1:0], SRAMBitMaskPre);
+    onehotdecoder #(cvw::_fm_clog2(SRAMNUMSETS)) oh1(wa2[cvw::_fm_clog2(SRAMNUMSETS)-1:0], SRAMBitMaskPre);
     genvar                    index;
     for (index = 0; index < SRAMNUMSETS; index++) begin : readdatalinesetsmux
       assign RD1Sets[index] = SRAMReadData[(index*WIDTH)+WIDTH-1 : (index*WIDTH)];
       assign SRAMWriteData[index*WIDTH +: WIDTH] = wd2;
       assign SRAMBitMask[index*WIDTH +: WIDTH] = {WIDTH{SRAMBitMaskPre[index] & bwe2[0]}};
     end
-    flopen #($clog2(DEPTH)) mem_reg1 (clk, ce1, ra1, RA1Q);
-    assign rd1 = RD1Sets[RA1Q[$clog2(SRAMNUMSETS)-1:0]];
+    flopen #(cvw::_fm_clog2(DEPTH)) mem_reg1 (clk, ce1, ra1, RA1Q);
+    assign rd1 = RD1Sets[RA1Q[cvw::_fm_clog2(SRAMNUMSETS)-1:0]];
     ram2p1r1wbe_64x32 memory2(.CLKA(clk), .CLKB(clk),
       .CEBA(~ce1), .CEBB(~ce2),
       .WEBA(1'b1), .WEBB(~we2),
-      .AA(ra1[$clog2(DEPTH)-1:$clog2(SRAMNUMSETS)]),
-      .AB(wa2[$clog2(DEPTH)-1:$clog2(SRAMNUMSETS)]),
+      .AA(ra1[cvw::_fm_clog2(DEPTH)-1:cvw::_fm_clog2(SRAMNUMSETS)]),
+      .AB(wa2[cvw::_fm_clog2(DEPTH)-1:cvw::_fm_clog2(SRAMNUMSETS)]),
       .DA('0),
       .DB(SRAMWriteData),
       .BWEBA('1), .BWEBB(~SRAMBitMask),
@@ -107,8 +107,8 @@ module ram2p1r1wbe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 1024, WIDTH 
     bit [WIDTH-1:0] RAM[DEPTH-1:0];
 
     // Read
-    logic [$clog2(DEPTH)-1:0] ra1d;
-    flopen #($clog2(DEPTH)) adrreg(clk, ce1, ra1, ra1d);
+    logic [cvw::_fm_clog2(DEPTH)-1:0] ra1d;
+    flopen #(cvw::_fm_clog2(DEPTH)) adrreg(clk, ce1, ra1, ra1d);
     assign rd1 = RAM[ra1d];
 
     // Write divided into part for bytes and part for extra msbs

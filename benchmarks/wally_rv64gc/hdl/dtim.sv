@@ -33,8 +33,8 @@ module dtim import cvw::*; #(parameter cvw_t P) (
   // verilator lint_off WIDTH
   localparam DEPTH      = (P.DTIM_RANGE+1)/LLENBYTES; // DTIM_RANGE is a mask (size-1)
   // verilator lint_on WIDTH
-  localparam ADDR_WIDTH = $clog2(DEPTH);
-  localparam OFFSET     = $clog2(LLENBYTES);
+  localparam ADDR_WIDTH = cvw::_fm_clog2(DEPTH);
+  localparam OFFSET     = cvw::_fm_clog2(LLENBYTES);
 
   assign we = MemRWM[0] & ~FlushW;  // have to ignore write if Trap.
 

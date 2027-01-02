@@ -35,7 +35,7 @@ module postprocess import cvw::*; #(parameter cvw_t P) (
   input  logic [P.NE+1:0]                  FmaSe,               // the sum's exponent
   input  logic [P.FMALEN-1:0]              FmaSm,               // the positive sum
   input  logic                             FmaASticky,          // sticky bit that is calculated during alignment
-  input  logic [$clog2(P.FMALEN+1)-1:0]    FmaSCnt,             // the normalization shift count
+  input  logic [cvw::_fm_clog2(P.FMALEN+1)-1:0]    FmaSCnt,             // the normalization shift count
   // divide signals
   input  logic                             DivSticky,           // divider sticky bit
   input  logic [P.NE+1:0]                  DivUe,               // divsqrt exponent
@@ -77,7 +77,7 @@ module postprocess import cvw::*; #(parameter cvw_t P) (
   logic                        FmaSZero;             // is the sum zero
   logic [P.NE+1:0]             NormSumExp;           // exponent of the normalized sum not taking into account Subnormal or zero results
   logic                        FmaPreResultSubnorm;  // is the result subnormal - calculated before LZA correction
-  logic [$clog2(P.FMALEN+1)-1:0] FmaShiftAmt;        // normalization shift amount for fma
+  logic [cvw::_fm_clog2(P.FMALEN+1)-1:0] FmaShiftAmt;        // normalization shift amount for fma
   // division signals
   logic [P.LOGNORMSHIFTSZ-1:0] DivShiftAmt;          // divsqrt shift amount
   logic [P.NE+1:0]             Ue;                   // divsqrt corrected exponent after correction shift
@@ -146,11 +146,11 @@ module postprocess import cvw::*; #(parameter cvw_t P) (
   always_comb
     case (PostProcSel)
       POSTPROC_FMA: begin  // fma
-        ShiftAmt = {{P.LOGNORMSHIFTSZ-$clog2(P.FMALEN+1){1'b0}}, FmaShiftAmt};
+        ShiftAmt = {{P.LOGNORMSHIFTSZ-cvw::_fm_clog2(P.FMALEN+1){1'b0}}, FmaShiftAmt};
         ShiftIn  = {{2'b00, FmaSm}, {P.NORMSHIFTSZ-(P.FMALEN+2){1'b0}}};
       end
       POSTPROC_CVT: begin  // cvt
-        ShiftAmt = {{P.LOGNORMSHIFTSZ-$clog2(P.CVTLEN+1){1'b0}}, CvtShiftAmt};
+        ShiftAmt = {{P.LOGNORMSHIFTSZ-cvw::_fm_clog2(P.CVTLEN+1){1'b0}}, CvtShiftAmt};
         ShiftIn  = {CvtShiftIn, {P.NORMSHIFTSZ-(P.CVTLEN+P.NF+1){1'b0}}};
       end
       POSTPROC_DIV: begin  // divsqrt

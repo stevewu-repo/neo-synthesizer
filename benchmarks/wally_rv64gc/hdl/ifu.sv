@@ -260,8 +260,8 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   end
   if (P.BUS_SUPPORTED) begin : bus
     localparam   BEATSPERLINE = P.ICACHE_SUPPORTED ? P.ICACHE_LINELENINBITS/P.AHBW : 1;
-    localparam   AHBWLOGBWPL = P.ICACHE_SUPPORTED ? $clog2(BEATSPERLINE) : 1;
-    localparam   AHBWBYTES = $clog2(P.AHBW/8);
+    localparam   AHBWLOGBWPL = P.ICACHE_SUPPORTED ? cvw::_fm_clog2(BEATSPERLINE) : 1;
+    localparam   AHBWBYTES = cvw::_fm_clog2(P.AHBW/8);
     // An uncached fetch reads the whole bus word containing PCPF; UncachedShiftInstrMux selects the instruction.
     // HADDR must be aligned to HSIZE, and a word at PCPF is misaligned whenever PCPF[1] = 1 with compressed instructions.
     localparam logic [2:0] AHBWSIZE = 3'(AHBWBYTES);
@@ -271,8 +271,8 @@ module ifu import cvw::*; #(parameter cvw_t P) (
     if (P.ICACHE_SUPPORTED) begin : icache
       localparam            LLENPOVERAHBW = P.LLEN / P.AHBW; // Number of AHB beats in a LLEN word. AHBW cannot be larger than LLEN. (implementation limitation)
       localparam            LINEBYTELEN = P.ICACHE_LINELENINBITS/8;              // Line length in bytes
-      localparam            OFFSETLEN = $clog2(LINEBYTELEN);                     // Number of bits in offset field
-      localparam            SETLEN = $clog2(P.ICACHE_WAYSIZEINBYTES*8/LINELEN);  // Number of set bits
+      localparam            OFFSETLEN = cvw::_fm_clog2(LINEBYTELEN);                     // Number of bits in offset field
+      localparam            SETLEN = cvw::_fm_clog2(P.ICACHE_WAYSIZEINBYTES*8/LINELEN);  // Number of set bits
       logic [P.PA_BITS-1:0] ICacheBusAdr;
       logic                 ICacheBusAck;
       logic [1:0]           CacheBusRW, BusRW, CacheRWF;

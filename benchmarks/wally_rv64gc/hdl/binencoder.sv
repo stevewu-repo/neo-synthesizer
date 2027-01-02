@@ -26,7 +26,7 @@
 
 module binencoder #(parameter N = 8) (
   input  logic [N-1:0]         A,   // one-hot input
-  output logic [$clog2(N)-1:0] Y    // binary-encoded output
+  output logic [cvw::_fm_clog2(N)-1:0] Y    // binary-encoded output
 );
 
   integer index;
@@ -37,7 +37,7 @@ module binencoder #(parameter N = 8) (
   always_comb begin
     Y = '0;
     for (index = 0; index < N; index++)
-      if (A[index] == 1'b1) Y = index[$clog2(N)-1:0];
+      if (A[index] == 1'b1) Y = index[cvw::_fm_clog2(N)-1:0];
   end
 
 endmodule

@@ -29,7 +29,7 @@ module fma import cvw::*; #(parameter cvw_t P) (
   output logic                          Ps,                  // the product's sign
   output logic                          Ss,                  // the sum's sign
   output logic [P.NE+1:0]               Se,                  // the sum's exponent
-  output logic [$clog2(P.FMALEN+1)-1:0] SCnt                    // normalization shift count
+  output logic [cvw::_fm_clog2(P.FMALEN+1)-1:0] SCnt                    // normalization shift count
 );
 
   //  OpCtrl:

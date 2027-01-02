@@ -26,6 +26,7 @@ For running **Synopsys Formality** equivalence verification on `NV_nvdla` using 
 ```bash
 ./build/neo -f benchmarks/wally_rv64gc/run_wally_ng45.tcl       # 200 MHz (5.00 ns) on Nangate45
 ```
+> **Note on Formality 2018.06 RTL Compatibility:** Synopsys Formality `O-2018.06-SP1` rejects two SystemVerilog-2012 struct-parameter constructs in upstream Wally RTL (`$clog2(P.<field>)` → `FMR_VLOG-133`, and `P.XLEN'(...)` width casts in `amoread.sv` → `FMR_VLOG-481`), even though Neo (`slang`) and Design Compiler accept them directly. To enable direct RTL-to-gate Formality verification out of the box, `benchmarks/wally_rv64gc/hdl/` replaces those two constructs with semantically identical IEEE 1800 equivalents: a constant function `cvw::_fm_clog2(...)` in `cvw.sv` and a `localparam int _FM_XLEN = P.XLEN;` alias in `amoread.sv`.
 
 ### 3. XiangShan 64-bit Pipelined `ArrayMultiplier`
 ```bash

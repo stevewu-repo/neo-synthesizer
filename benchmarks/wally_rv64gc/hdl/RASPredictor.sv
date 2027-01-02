@@ -31,7 +31,7 @@ module RASPredictor import cvw::*; #(parameter cvw_t P) (
   output logic [P.XLEN-1:0] RASPCF          // Top of the stack
 );
 
-  localparam Depth = $clog2(P.RAS_SIZE);
+  localparam Depth = cvw::_fm_clog2(P.RAS_SIZE);
 
   logic [Depth-1:0]         NextPtr, Ptr, PushPtr;
   logic [P.RAS_SIZE-1:0]     [P.XLEN-1:0] memory;

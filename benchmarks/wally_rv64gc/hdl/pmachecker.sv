@@ -32,7 +32,7 @@ module pmachecker import cvw::*; #(parameter cvw_t P) (
   output logic                 PMAStoreAmoAccessFaultM
 );
 
-  localparam logic [2:0]       AHBWSIZE = 3'($clog2(P.AHBW/8)); // bus width as an access size
+  localparam logic [2:0]       AHBWSIZE = 3'(cvw::_fm_clog2(P.AHBW/8)); // bus width as an access size
 
   logic                        PMAAccessFault, PMADataAccessFault;
   logic                        AccessRW, AccessRWXC, AccessRX;

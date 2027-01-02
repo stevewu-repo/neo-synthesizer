@@ -18,10 +18,10 @@
 
 module popcnt #(parameter WIDTH = 32) (
   input  logic [WIDTH-1:0]        num,    // number to count total ones
-  output logic [$clog2(WIDTH):0]  PopCnt  // the total number of ones
+  output logic [cvw::_fm_clog2(WIDTH):0]  PopCnt  // the total number of ones
 );
 
-  logic [$clog2(WIDTH):0] sum;
+  logic [cvw::_fm_clog2(WIDTH):0] sum;
 
   always_comb begin
     sum = '0;

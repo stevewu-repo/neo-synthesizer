@@ -29,7 +29,7 @@ module div import cvw::*; #(parameter cvw_t P) (
   output logic [P.XLEN-1:0] QuotM, RemM                     // Quotient and remainder outputs
 );
 
-  localparam STEPBITS = $clog2(P.XLEN/P.IDIV_BITSPERCYCLE); // Number of steps
+  localparam STEPBITS = cvw::_fm_clog2(P.XLEN/P.IDIV_BITSPERCYCLE); // Number of steps
 
   typedef enum logic [1:0] {IDLE, BUSY, DONE} statetype;    // division FSM state
   statetype state;

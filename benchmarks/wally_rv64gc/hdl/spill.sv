@@ -69,9 +69,9 @@ module spill import cvw::*; #(parameter cvw_t P) (
   // A 32-bit instruction spills when it starts in the last halfword of what one fetch reads: a bus word, an I$ line,
   // or the whole IROM, which returns a whole instruction from any other halfword (irom.sv)
   logic SpillBusF;
-  if (P.ICACHE_SUPPORTED) assign SpillBusF = CacheableF ? &PCF[$clog2(P.ICACHE_LINELENINBITS/32)+1:1] : PCF[1];
+  if (P.ICACHE_SUPPORTED) assign SpillBusF = CacheableF ? &PCF[cvw::_fm_clog2(P.ICACHE_LINELENINBITS/32)+1:1] : PCF[1];
   else                    assign SpillBusF = PCF[1];
-  if (P.IROM_SUPPORTED)   assign SpillF = SelIROMF ? &PCF[$clog2(P.IROM_RANGE[P.PA_BITS-1:0]+1)-1:1] : SpillBusF;
+  if (P.IROM_SUPPORTED)   assign SpillF = SelIROMF ? &PCF[cvw::_fm_clog2(P.IROM_RANGE[P.PA_BITS-1:0]+1)-1:1] : SpillBusF;
   else                    assign SpillF = SpillBusF;
   // Don't take the spill if there is a stall, TLB miss, or hardware update to the D/A bits.
   // Nor if the first half faults: its bits are not the instruction, so the instruction length is

@@ -79,9 +79,9 @@ module ahbcacheinterface import cvw::*; #(
       .q(FetchBuffer[(index+1)*P.AHBW-1:index*P.AHBW]));
   end
 
-  assign PAdrZero = BusCMOZero ? {PAdr[P.PA_BITS-1:$clog2(LINELEN/8)], {$clog2(LINELEN/8){1'b0}}} : PAdr;
+  assign PAdrZero = BusCMOZero ? {PAdr[P.PA_BITS-1:cvw::_fm_clog2(LINELEN/8)], {cvw::_fm_clog2(LINELEN/8){1'b0}}} : PAdr;
   mux2 #(P.PA_BITS) localadrmux(PAdrZero, CacheBusAdr, Cacheable, LocalHADDR);
-  assign HADDR = ({{P.PA_BITS-AHBWLOGBWPL{1'b0}}, BeatCount} << $clog2(P.AHBW/8)) + LocalHADDR;
+  assign HADDR = ({{P.PA_BITS-AHBWLOGBWPL{1'b0}}, BeatCount} << cvw::_fm_clog2(P.AHBW/8)) + LocalHADDR;
 
   mux2 #(3) sizemux(.d0(Size), .d1(P.AHBW == 32 ? 3'b010 : 3'b011), .s(Cacheable | BusCMOZero), .y(HSIZE));
 
@@ -93,7 +93,7 @@ module ahbcacheinterface import cvw::*; #(
     for (index = 0; index < LLENPOVERAHBW; index++) begin : readdatalinesetsmux
       assign AHBWordSets[index] = CacheReadDataWordM[(index*P.AHBW)+P.AHBW-1: (index*P.AHBW)];
     end
-    assign CacheReadDataWordAHB = AHBWordSets[BeatCount[$clog2(LLENPOVERAHBW)-1:0]];
+    assign CacheReadDataWordAHB = AHBWordSets[BeatCount[cvw::_fm_clog2(LLENPOVERAHBW)-1:0]];
   end else assign CacheReadDataWordAHB = CacheReadDataWordM[P.AHBW-1:0];
 
   mux2 #(P.AHBW) HWDATAMux(.d0(CacheReadDataWordAHB), .d1(WriteDataM[P.AHBW-1:0]),
@@ -105,7 +105,7 @@ module ahbcacheinterface import cvw::*; #(
   end else begin // compute byte mask for AHB transaction based on size and address.  AHBW may be different than LLEN
     logic [P.AHBW/8-1:0] BusByteMaskM; // Byte enables within a word. For cache request all 1s
 
-    swbytemask #(P.AHBW) busswbytemask(.Size(HSIZE), .Adr(HADDR[$clog2(P.AHBW/8)-1:0]), .ByteMask(BusByteMaskM), .ByteMaskExtended());
+    swbytemask #(P.AHBW) busswbytemask(.Size(HSIZE), .Adr(HADDR[cvw::_fm_clog2(P.AHBW/8)-1:0]), .ByteMask(BusByteMaskM), .ByteMaskExtended());
     flopen #(P.AHBW/8) HWSTRBReg(HCLK, HREADY, BusByteMaskM[P.AHBW/8-1:0], HWSTRB);
   end
 

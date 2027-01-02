@@ -18,7 +18,7 @@
 
 module swbytemask #(parameter WORDLEN, EXTEND = 0) (
   input  logic [2:0]                   Size,
-  input  logic [$clog2(WORDLEN/8)-1:0] Adr,
+  input  logic [cvw::_fm_clog2(WORDLEN/8)-1:0] Adr,
   output logic [WORDLEN/8-1:0]         ByteMask,
   output logic [WORDLEN/8-1:0]         ByteMaskExtended
 );

@@ -114,7 +114,7 @@ module fpu import cvw::*; #(parameter cvw_t P) (
   logic                        AsE, AsM;                           // Addend sign
   logic                        PsE, PsM;                           // Product sign
   logic                        SsE, SsM;                           // Sum sign
-  logic [$clog2(P.FMALEN+1)-1:0] SCntE, SCntM;                     // LZA sum leading zero count
+  logic [cvw::_fm_clog2(P.FMALEN+1)-1:0] SCntE, SCntM;                     // LZA sum leading zero count
 
   // Cvt Signals
   logic [P.NE:0]               CeE, CeM;                           // convert intermediate exponent
@@ -354,7 +354,7 @@ module fpu import cvw::*; #(parameter cvw_t P) (
     {XsM, YsM, XZeroM, YZeroM, XInfM, YInfM, ZInfM, XNaNM, YNaNM, ZNaNM, XSNaNM, YSNaNM, ZSNaNM});
   flopenrc #(2)  EMRegCmpFlg (clk, reset, FlushM, ~StallM, {PreNVE, PreNXE}, {PreNVM, PreNXM});
   flopenrc #(P.FMALEN) EMRegFma2(clk, reset, FlushM, ~StallM, SmE, SmM);
-  flopenrc #($clog2(P.FMALEN+1)+7+P.NE) EMRegFma4(clk, reset, FlushM, ~StallM,
+  flopenrc #(cvw::_fm_clog2(P.FMALEN+1)+7+P.NE) EMRegFma4(clk, reset, FlushM, ~StallM,
     {FmaAStickyE, InvAE, SCntE, AsE, PsE, SsE, SeE},
     {FmaAStickyM, InvAM, SCntM, AsM, PsM, SsM, SeM});
   flopenrc #(P.NE+P.LOGCVTLEN+P.CVTLEN+4) EMRegCvt(clk, reset, FlushM, ~StallM,

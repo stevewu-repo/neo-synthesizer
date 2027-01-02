@@ -22,7 +22,7 @@ module fmalza #(WIDTH, NF) (
   input  logic [2*NF+1:0]            Pm,  // product
   input  logic                       Cin, // carry in
   input  logic                       sub, // subtraction
-  output logic [$clog2(WIDTH+1)-1:0] SCnt // normalization shift count for the positive result
+  output logic [cvw::_fm_clog2(WIDTH+1)-1:0] SCnt // normalization shift count for the positive result
 );
 
   logic [WIDTH:0]                     F;              // most significant bit of F indicates leading digit

@@ -22,7 +22,7 @@
 module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44) (
   input  logic                     clk,
   input  logic                     ce,
-  input  logic [$clog2(DEPTH)-1:0] addr,
+  input  logic [cvw::_fm_clog2(DEPTH)-1:0] addr,
   input  logic [WIDTH-1:0]         din,
   input  logic                     we,
   output logic [WIDTH-1:0]         dout
@@ -59,8 +59,8 @@ module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44
     bit [WIDTH-1:0] RAM[DEPTH-1:0];
 
     // Combinational read: register address and read after clock edge
-    logic [$clog2(DEPTH)-1:0] addrd;
-    flopen #($clog2(DEPTH)) adrreg(clk, ce, addr, addrd);
+    logic [cvw::_fm_clog2(DEPTH)-1:0] addrd;
+    flopen #(cvw::_fm_clog2(DEPTH)) adrreg(clk, ce, addr, addrd);
     assign dout = RAM[addrd];
 
     /*      // Alternate read logic reads the old contents of mem[addr].  Increases setup time and adds dout reg, but reduces clk to q

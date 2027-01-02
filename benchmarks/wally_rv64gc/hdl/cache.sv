@@ -81,7 +81,7 @@ module cache import cvw::*; #(parameter cvw_t P,
   logic                          CacheEn;
   logic                          SelVictim;
   logic [LINELEN/8-1:0]          LineByteMask;
-  logic [$clog2(LINELEN/8) - $clog2(MUXINTERVAL/8) - 1:0] WordOffsetAddr;
+  logic [cvw::_fm_clog2(LINELEN/8) - cvw::_fm_clog2(MUXINTERVAL/8) - 1:0] WordOffsetAddr;
   genvar                         index;
 
   /////////////////////////////////////////////////////////////////////////////////////////////
@@ -129,11 +129,11 @@ module cache import cvw::*; #(parameter cvw_t P,
 
   // Data cache needs to choose word offset from PAdr or BeatCount to writeback dirty lines
   if (!READ_ONLY_CACHE)
-    mux2 #(LOGBWPL) WordAdrMux(.d0(PAdr[$clog2(LINELEN/8) - 1 : $clog2(MUXINTERVAL/8)]),
+    mux2 #(LOGBWPL) WordAdrMux(.d0(PAdr[cvw::_fm_clog2(LINELEN/8) - 1 : cvw::_fm_clog2(MUXINTERVAL/8)]),
       .d1(BeatCount), .s(SelBusBeat),
       .y(WordOffsetAddr));
   else
-    assign WordOffsetAddr = PAdr[$clog2(LINELEN/8) - 1 : $clog2(MUXINTERVAL/8)];
+    assign WordOffsetAddr = PAdr[cvw::_fm_clog2(LINELEN/8) - 1 : cvw::_fm_clog2(MUXINTERVAL/8)];
 
   // Bypass cache array to save a cycle when finishing a load miss
   mux2 #(LINELEN) EarlyReturnMux(ReadDataLineCache, FetchBuffer, SelFetchBuffer, ReadDataLine);

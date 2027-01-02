@@ -46,7 +46,7 @@ module align import cvw::*; #(parameter cvw_t P) (
   output logic                    SpillStallM);
 
   localparam LLENINBYTES = P.LLEN/8;
-  localparam OFFSET_BIT_POS = $clog2(P.DCACHE_LINELENINBITS/8);
+  localparam OFFSET_BIT_POS = cvw::_fm_clog2(P.DCACHE_LINELENINBITS/8);
   // A spill occurs when a misaligned access crosses a cache line boundary
   typedef enum logic [1:0] {STATE_READY, STATE_SPILL} statetype;
 
@@ -61,9 +61,9 @@ module align import cvw::*; #(parameter cvw_t P) (
 
   logic [P.XLEN-1:0]   IEUAdrIncrementM;
 
-  localparam OFFSET_LEN = $clog2(LLENINBYTES);
-  logic [$clog2(LLENINBYTES)-1:0]              AccessByteOffsetM;
-  logic [$clog2(LLENINBYTES)+2:0]              ShiftAmount;
+  localparam OFFSET_LEN = cvw::_fm_clog2(LLENINBYTES);
+  logic [cvw::_fm_clog2(LLENINBYTES)-1:0]              AccessByteOffsetM;
+  logic [cvw::_fm_clog2(LLENINBYTES)+2:0]              ShiftAmount;
   logic                                        PotentialSpillM;
   logic [P.LLEN*3-1:0]                         LSUWriteDataShiftedExtM;
 

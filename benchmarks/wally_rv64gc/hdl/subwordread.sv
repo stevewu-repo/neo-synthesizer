@@ -25,7 +25,7 @@ module subwordread import cvw::*; #(parameter cvw_t P) (
   output logic [P.LLEN-1:0] ReadDataM
 );
 
-  localparam ADRBITS = $clog2(P.LLEN)-3;
+  localparam ADRBITS = cvw::_fm_clog2(P.LLEN)-3;
 
   logic [ADRBITS-1:0]       PAdrSwapM;
   logic [7:0]               ByteM;

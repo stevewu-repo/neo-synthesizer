@@ -57,7 +57,7 @@ module bitmanipalu import cvw::*; #(parameter cvw_t P) (
 
   // Mask Generation Mux
   if (P.ZBS_SUPPORTED) begin : zbsdec
-    decoder #($clog2(P.XLEN)) maskgen(BBMU[$clog2(P.XLEN)-1:0], MaskB);
+    decoder #(cvw::_fm_clog2(P.XLEN)) maskgen(BBMU[cvw::_fm_clog2(P.XLEN)-1:0], MaskB);
     mux2 #(P.XLEN) maskmux(B, MaskB, Mask, CondMaskB);
   end else assign CondMaskB = B;
 

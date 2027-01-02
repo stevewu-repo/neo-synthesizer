@@ -30,7 +30,7 @@ module lrsc import cvw::*; #(parameter cvw_t P) (
 
   // reservation set size is XLEN for Wally
   localparam RESERVATION_SET_SIZE_IN_BYTES = P.XLEN/8;
-  localparam RESERVATION_SET_ADDRESS_BITS = $clog2(RESERVATION_SET_SIZE_IN_BYTES); // 2 for rv32, 3 for rv64
+  localparam RESERVATION_SET_ADDRESS_BITS = cvw::_fm_clog2(RESERVATION_SET_SIZE_IN_BYTES); // 2 for rv32, 3 for rv64
 
   // Handle atomic load reserved / store conditional
   logic [P.PA_BITS-1:RESERVATION_SET_ADDRESS_BITS]        ReservationPAdrW;
